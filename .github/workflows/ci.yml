@@ -1,0 +1,43 @@
+# One Linux job that runs the same checks as CLAUDE.md. It stays inside the free tier of
+# GitHub Actions: Linux runners cost the least, the cache shortens each run, a newer push
+# cancels an older run, and the timeout stops a run that hangs.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # Changes to the Markdown files at the repo root (README, STATUS, CLAUDE) do not start a
+    # run. `*` does not match `/`, so the chapters of the book still start one.
+    paths-ignore: ["*.md", "LICENSE", ".claude/**", ".agents/**"]
+  pull_request:
+    paths-ignore: ["*.md", "LICENSE", ".claude/**", ".agents/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the stable toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked

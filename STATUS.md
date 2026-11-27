@@ -102,23 +102,23 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## Plan
 
-Do the steps in this order. Each step ports its tests with its code.
+Do the steps in this order. Each step ports its tests with its code, and it updates the book where the design is new or has changed. Before each commit, run the checks in CLAUDE.md. When you finish a step, check it off here.
 
 - [x] Set up the workspace skeleton.
-- [ ] 1. Set up CI with GitHub Actions, inside the free tier.
-- [ ] 2. Set up the book and its doctest crate. Write the overview chapters from the prototype's PROJECT.md: features, data model, data patterns, scale assumptions, terms and concepts, known limits, and non-goals.
-- [ ] 3. Port `diff-table-data`. Merge the two sets of schema types, and make list and map types general enough to store and show.
-- [ ] 4. Review the plan IR and the builders in the style of Polars. Then port `diff-table-plan`, without the serde features of the prototype's JSON format.
-- [ ] 5. Design `diff-table-link`: the messages and traits of the three boundaries, the direct row path, and the flat batch. Write the design in the book first.
-- [ ] 6. Port `diff-table-compute` from the prototype's engine, with rows sent to view servers, not to the coordinator.
-- [ ] 7. Port `diff-table-coordinator`, without timely and without rows.
-- [ ] 8. Port `diff-table-view`.
-- [ ] 9. Assemble a single process in the facade. Add the test harness and the oracle test.
-- [ ] 10. Add built-in Rust dataflows: a trait in `diff-table-compute`, with each dataflow published as a node.
-- [ ] 11. Write the client protocol in `diff-table-api`, serve it in `diff-table-server`, and build `diff-table-client`.
-- [ ] 12. Add the TCP transport and the multi-process assembly: worker groups join, generations, and row streams between processes. Add the multi-process tests.
-- [ ] 13. Build the apps: the generator, the single-process demo with the TUI, and the multi-process binary.
-- [ ] 14. Port the benchmarks, and measure the link formats.
+- [ ] 1. **CI.** Add one GitHub Actions workflow that runs fmt, clippy, and the tests on Linux. Keep it inside the free tier: a cache, a timeout, newer pushes cancel older runs, and changes to the Markdown files at the repo root do not start a run.
+- [ ] 2. **The book.** Set up the mdBook in `book/`, and the crate that compiles its code samples with `cargo test`. Write the overview chapters from the prototype's PROJECT.md: the features, the data model, the data patterns, the scale and data assumptions, the terms and concepts, the known limits, and the non-goals. Add the book and the link to Incremental to CLAUDE.md.
+- [ ] 3. **`diff-table-data`.** Port the row format and the dictionaries, with the dictionary authority as a trait. Merge `plan::DType` and `row::ColumnType` into one set of schema types. Make list and map types general enough to store and show.
+- [ ] 4. **`diff-table-plan`.** Review the plan IR and the builders in the style of Polars, then port them. Remove the serde features that only JSON can read, and use typed literals for bindings.
+- [ ] 5. **The design of `diff-table-link`.** Write the design in the book first: the messages and traits of the three boundaries, the direct row path, the flat batch, the version handshake, and the outbox of each row connection. Then build the message types and the in-process links on flume.
+- [ ] 6. **`diff-table-compute`.** Port the worker side of the prototype's engine: the source contract, upsert, the bounded feed, the compiler with the lookup join, the node host, the control dataflow, faults, and measures. Exports send their rows to view servers, not to the coordinator. Each cluster sets its tick interval.
+- [ ] 7. **`diff-table-coordinator`.** Port the coordinator as a state machine with no I/O, no timely, and no rows. It owns the catalog, plan checks, plan reuse, reference counts, sessions, binding IDs, failures, measures, and the dictionary authority.
+- [ ] 8. **`diff-table-view`.** Port the hub as a state machine with no I/O. Each session sees each tick at once, and a broken row connection starts the session again with new snapshots.
+- [ ] 9. **One process.** Assemble all roles in one process in the facade, on in-process links. Add the test harness and the oracle test.
+- [ ] 10. **Built-in Rust dataflows.** Add the trait in `diff-table-compute`, and publish each dataflow as a node that client views can read.
+- [ ] 11. **The client protocol.** Write the `.proto` files in `diff-table-api`, with plans as protobuf messages and a round-trip test against the IR. Serve the API in `diff-table-server` as an axum router, and build `diff-table-client`.
+- [ ] 12. **Many processes.** Add the TCP transport behind the feature `tcp`, and the multi-process assembly: worker groups join, generations, the worker group list, and row streams between processes. Add the multi-process tests on loopback TCP.
+- [ ] 13. **The apps.** Build the generator of `orders` and `greeks` as a source kind, the single-process demo with the ratatui TUI, the `diff-table` binary with its three subcommands, and the TUI binary.
+- [ ] 14. **Benchmarks.** Port the benchmark suites, check the scale targets of the book, and measure the link formats.
 
 ## Open questions
 
