@@ -105,7 +105,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 Do the steps in this order. Each step ports its tests with its code, and it updates the book where the design is new or has changed. Before each commit, run the checks in CLAUDE.md. When you finish a step, check it off here.
 
 - [x] Set up the workspace skeleton.
-- [ ] 1. **CI.** Add one GitHub Actions workflow that runs fmt, clippy, and the tests on Linux. Keep it inside the free tier: a cache, a timeout, newer pushes cancel older runs, and changes to the Markdown files at the repo root do not start a run.
+- [x] 1. **CI.** Add one GitHub Actions workflow that runs fmt, clippy, and the tests on Linux. Keep it inside the free tier: a cache, a timeout, newer pushes cancel older runs, and changes to the Markdown files at the repo root do not start a run.
 - [ ] 2. **The book.** Set up the mdBook in `book/`, and the crate that compiles its code samples with `cargo test`. Write the overview chapters from the prototype's PROJECT.md: the features, the data model, the data patterns, the scale and data assumptions, the terms and concepts, the known limits, and the non-goals. Add the book and the link to Incremental to CLAUDE.md.
 - [ ] 3. **`diff-table-data`.** Port the row format and the dictionaries, with the dictionary authority as a trait. Merge `plan::DType` and `row::ColumnType` into one set of schema types. Make list and map types general enough to store and show.
 - [ ] 4. **`diff-table-plan`.** Review the plan IR and the builders in the style of Polars, then port them. Remove the serde features that only JSON can read, and use typed literals for bindings.
