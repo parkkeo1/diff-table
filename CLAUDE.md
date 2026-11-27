@@ -18,6 +18,16 @@ A local copy of the Rust API Guidelines is in `refs/` as a git submodule. Read i
 
 Jane Street's [Incremental](https://github.com/janestreet/incremental) library is a reference for ideas, but not a submodule. We do not copy its design or its API.
 
+## Design principles
+
+We use Rust for its speed and for the guarantees of ownership and borrowing. So we write the code to work with the borrow checker, not around it.
+
+- Give each piece of data one clear owner. Lend it with `&T` and `&mut T`, and return borrows such as `&[u8]` when the caller does not need to own the result.
+- Let the caller own buffers. A writer keeps one buffer and reuses it, and a reader works on slices with no copy.
+- Code that runs once for each row must not allocate, clone an `Arc`, take a lock, or make a `dyn` call. Do that work once for each batch, or keep state local to each worker thread.
+- Use a smart pointer, a cell, or a lock only when plain ownership cannot express the design. Say why in a comment if the reason is not clear.
+- Measure before you optimize, and record the result in STATUS.md.
+
 ## Skills
 
 - **Rust:** Follow [`rust-skills`](.claude/skills/rust-skills/SKILL.md) when you write, review, or refactor Rust code. For public APIs (names, traits, docs, crate layout), follow the Rust API Guidelines in `refs/api-guidelines/src` (start at `checklist.md`). To choose between `Box`, `Rc`, `Arc`, cells, locks, and atomics, follow [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md).

@@ -63,7 +63,13 @@ impl Value {
     }
 }
 
-/// Writes one row. Push exactly one value or null for each column, in order.
+/// Writes rows into one buffer that it keeps. Push exactly one value or null for each column, in
+/// order. Then [`finish`](RowWriter::finish) lends you the row, and
+/// [`clear`](RowWriter::clear) starts the next row in the same buffer.
+///
+/// So a loop that writes many rows allocates only when a row is longer than every row before
+/// it. The caller decides where each row goes, for example into a batch container, and pays for
+/// one copy at most.
 ///
 /// A row must be smaller than 4 GiB, because the block index holds 4-byte offsets.
 ///
@@ -72,7 +78,7 @@ impl Value {
 /// ```
 /// use diff_table_data::{Encoding, Layout, RowWriter, Value};
 ///
-/// let mut w = RowWriter::new(3, 32);
+/// let mut w = RowWriter::new(3);
 /// w.float(1.5);
 /// w.null();
 /// w.value(&Value::List(vec![Some(Value::Int(4)), None]));
@@ -83,10 +89,10 @@ impl Value {
 ///     Encoding::Int,
 ///     Encoding::List(Box::new(Encoding::Int)),
 /// ]);
-/// assert_eq!(layout.float(&row, 0), Some(1.5));
-/// assert_eq!(layout.int(&row, 1), None);
+/// assert_eq!(layout.float(row, 0), Some(1.5));
+/// assert_eq!(layout.int(row, 1), None);
 /// assert_eq!(
-///     layout.value(&row, 2),
+///     layout.value(row, 2),
 ///     Some(Value::List(vec![Some(Value::Int(4)), None]))
 /// );
 /// ```
@@ -98,18 +104,21 @@ pub struct RowWriter {
 }
 
 impl RowWriter {
-    /// Creates a writer for a row of `columns` columns. `capacity` is a hint of the size of the
-    /// row in bytes.
+    /// Creates a writer for rows of `columns` columns.
     #[must_use]
-    pub fn new(columns: usize, capacity: usize) -> Self {
-        let start = values_start(columns);
-        let mut buf = Vec::with_capacity(capacity.max(start));
-        buf.resize(start, 0);
+    pub fn new(columns: usize) -> Self {
         Self {
-            buf,
+            buf: vec![0; values_start(columns)],
             columns,
             next: 0,
         }
+    }
+
+    /// Starts a new, empty row. The writer keeps its buffer, so the next row reuses the memory.
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.buf.resize(values_start(self.columns), 0);
+        self.next = 0;
     }
 
     /// Starts the next column. At the start of a block, it writes the offset of the block to the
@@ -206,17 +215,16 @@ impl RowWriter {
         self.buf.extend_from_slice(encoded);
     }
 
-    /// Returns the encoded row, with no spare capacity. Arrangements keep rows for a long time,
-    /// so spare capacity would cost memory for each row.
+    /// Returns the row. To keep it, copy it into a container, or call `to_vec` on it. Call
+    /// [`clear`](RowWriter::clear) before you write the next row.
     ///
     /// # Panics
     ///
     /// Panics if the row has fewer values than columns.
     #[must_use]
-    pub fn finish(mut self) -> Vec<u8> {
+    pub fn finish(&mut self) -> &[u8] {
         assert_eq!(self.next, self.columns, "the row is missing values");
-        self.buf.shrink_to_fit();
-        self.buf
+        &self.buf
     }
 }
 

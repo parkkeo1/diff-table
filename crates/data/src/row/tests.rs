@@ -13,14 +13,14 @@ fn map(key: Encoding, value: Encoding) -> Encoding {
 
 /// Writes `values` as one row.
 fn write(values: &[Option<Value>]) -> Vec<u8> {
-    let mut w = RowWriter::new(values.len(), 8);
+    let mut w = RowWriter::new(values.len());
     for v in values {
         match v {
             None => w.null(),
             Some(v) => w.value(v),
         }
     }
-    w.finish()
+    w.finish().to_vec()
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn a_row_with_every_encoding_and_nulls_round_trips() {
         Encoding::Float,
         dict,
     ];
-    let mut w = RowWriter::new(encodings.len(), 64);
+    let mut w = RowWriter::new(encodings.len());
     w.dict(4999);
     w.float(-1.5);
     w.int(-1_000_000_000_000);
@@ -57,7 +57,7 @@ fn a_row_with_every_encoding_and_nulls_round_trips() {
     let row = w.finish();
 
     assert_eq!(
-        Layout::new(encodings).decode(&row),
+        Layout::new(encodings).decode(row),
         vec![
             Some(Value::Dict(4999)),
             Some(Value::Float(-1.5)),
@@ -131,7 +131,7 @@ fn a_layout_finds_each_column_and_copies_it_raw() {
 
     // Copy columns 1, 4, and 5 into a new row, and decode it.
     let picked = [1, 4, 5];
-    let mut p = RowWriter::new(picked.len(), 32);
+    let mut p = RowWriter::new(picked.len());
     for &c in &picked {
         let (start, end) = layout.span(&row, c).expect("not null");
         p.raw(&row[start..end]);
@@ -139,7 +139,7 @@ fn a_layout_finds_each_column_and_copies_it_raw() {
     let projected = p.finish();
     let picked_layout = Layout::new(picked.iter().map(|&c| encodings[c].clone()).collect());
     assert_eq!(
-        picked_layout.decode(&projected),
+        picked_layout.decode(projected),
         vec![
             Some(Value::Bytes(b"abc".to_vec())),
             Some(Value::List(vec![
@@ -165,9 +165,36 @@ fn varint_and_zigzag_round_trip_at_extremes() {
 #[test]
 #[should_panic(expected = "the row is missing values")]
 fn finish_rejects_a_short_row() {
-    let mut w = RowWriter::new(2, 8);
+    let mut w = RowWriter::new(2);
     w.int(1);
     let _ = w.finish();
+}
+
+#[test]
+fn a_writer_reuses_its_buffer_for_the_next_row() {
+    let layout = Layout::new(vec![Encoding::Bytes, Encoding::Int]);
+    let mut w = RowWriter::new(2);
+    w.bytes(&[7; 100]);
+    w.int(1);
+    assert_eq!(layout.bytes(w.finish(), 0), Some(&[7; 100][..]));
+    let capacity = w.buf.capacity();
+
+    // A shorter row: no allocation, and no bytes of the first row remain.
+    w.clear();
+    w.null();
+    w.int(-2);
+    let row = w.finish();
+    assert_eq!(layout.decode(row), vec![None, Some(Value::Int(-2))]);
+    assert_eq!(w.buf.capacity(), capacity);
+}
+
+#[test]
+#[should_panic(expected = "too many values")]
+fn a_writer_needs_clear_before_the_next_row() {
+    let mut w = RowWriter::new(1);
+    w.int(1);
+    let _ = w.finish();
+    w.int(2);
 }
 
 #[test]
@@ -182,7 +209,7 @@ fn values_check_their_encoding() {
 #[test]
 fn a_wide_row_has_a_block_index() {
     let columns = 3 * BLOCK + 1;
-    let mut w = RowWriter::new(columns, 8 * columns);
+    let mut w = RowWriter::new(columns);
     for c in 0..columns {
         if c % 3 == 0 {
             w.null();
@@ -199,15 +226,15 @@ fn a_wide_row_has_a_block_index() {
     let layout = Layout::new(vec![Encoding::Float; columns]);
     let last = 3 * BLOCK - 1;
     assert_eq!(
-        layout.float(&row, last),
+        layout.float(row, last),
         Some(f64::from(u32::try_from(last).expect("small")))
     );
-    assert_eq!(layout.float(&row, 3 * BLOCK), None);
+    assert_eq!(layout.float(row, 3 * BLOCK), None);
     let mut out = Vec::new();
-    layout.spans_of(&row, &[1, BLOCK + 2, 2 * BLOCK + 1], &mut out);
+    layout.spans_of(row, &[1, BLOCK + 2, 2 * BLOCK + 1], &mut out);
     let at = out[BLOCK + 2].expect("not null").0;
     assert_eq!(
-        read_float(&row, at),
+        read_float(row, at),
         f64::from(u32::try_from(BLOCK + 2).expect("small"))
     );
 }

@@ -25,14 +25,14 @@
 //!     ),
 //! ])?;
 //!
-//! let mut w = RowWriter::new(schema.len(), 32);
+//! let mut w = RowWriter::new(schema.len());
 //! w.float(101.25);
 //! w.dict(3);
 //! let row = w.finish();
 //!
 //! let layout = Layout::new(schema.encodings());
-//! assert_eq!(layout.float(&row, 0), Some(101.25));
-//! assert_eq!(layout.dict(&row, 1), Some(3));
+//! assert_eq!(layout.float(row, 0), Some(101.25));
+//! assert_eq!(layout.dict(row, 1), Some(3));
 //! # Ok::<(), diff_table_data::SchemaError>(())
 //! ```
 
