@@ -1,1 +1,50 @@
 # Roles and clusters
+
+This chapter explains the jobs inside a diff-table deployment, and how they work in one process or in many.
+
+## Roles
+
+The jobs of a deployment are **roles**. Each role is a part of the library, so one process can run any set of roles.
+
+| Role | What it does | How many |
+|---|---|---|
+| **Coordinator** | Manages the graph, the catalog, the sessions, and the dictionaries | One for each cluster |
+| **Worker group** | Runs timely workers, with their source parts and nodes | One or more for each cluster |
+| **View server** | Serves clients: their sessions, viewports, and rows | Any number |
+
+The coordinator does control work, and it never handles rows. It checks plans, sends the same commands to every worker in the same order, and tracks which sessions hold which nodes. It is also the **dictionary authority**. It gives the ID of each new string, and worker groups ask it for the strings and IDs that they have not seen.
+
+Rows go from worker groups straight to view servers. Each pair of a view server and a worker group has one connection, and all their subscriptions share it.
+
+## Clusters
+
+A **cluster** is one coordinator, its worker groups, and the view servers that connect to it. The workers of all its worker groups form one timely computation. So every node spans every worker of the cluster, in one process or in many.
+
+A single process that runs all three roles is a cluster of one. It uses the same code as a cluster of many processes. Only the links between the roles change: they are channels in one process, and TCP connections between processes.
+
+```text
+            coordinator
+           /     |     \
+   commands, reports,   sessions
+   dictionaries         (control)
+         /       |       \
+ worker group  worker group   view server ──── clients
+         \       |       /
+          rows and progress
+```
+
+Clusters do not connect to each other. A cluster reads its data only through its source nodes, so many clusters can read the same external data. A cluster is a unit that groups views, users, and clients. You manage, scale, and monitor each cluster on its own.
+
+## Generations
+
+A timely computation cannot lose a worker. So the coordinator runs the cluster in **generations**. A generation is one timely computation of all the worker groups.
+
+The coordinator starts a generation when every worker group joins. When a worker group leaves or fails, the coordinator ends the generation. These things happen next:
+
+1. The other worker groups stop their workers.
+2. The coordinator ends every session, and the view servers connect again.
+3. When the missing worker group joins again, the next generation starts.
+4. The new generation reads its rows again from its sources.
+5. The view servers define their views again, and their clients get new snapshots.
+
+diff-table keeps no durable state, so a new generation starts with empty tables and new dictionaries.

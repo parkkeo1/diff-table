@@ -1,1 +1,36 @@
 # Sessions and viewports
+
+This chapter explains how rows travel from a node to a client's screen.
+
+## Sessions between a view server and the coordinator
+
+A view server talks to the coordinator in a **compute session**. In it, the view server defines plans, subscribes to nodes, and adds and removes bindings. When a compute session ends, the coordinator removes its bindings, its subscriptions, and its holds on nodes.
+
+A **subscription** delivers the rows of a node to a view server: first every current row, and then the diffs of each tick. For each subscription, every worker runs an **export**: a small dataflow that imports the node's arrangement and sends its rows. If the node has parameters, the export sends only the rows of that view server's bindings.
+
+Exports send their rows to the view server through their worker group's connection to it. Each connection has an **outbox**. When the view server reads slowly, rows wait in the outbox, and the outbox merges them. It adds together the diffs of the same row, and it keeps only the latest progress. The outbox never makes a worker wait. If the outbox grows past its limit, the worker group ends the connection, and the view server starts again with new snapshots.
+
+## Client sessions and viewports
+
+A client talks to a view server in a **client session**. The session is one stream from the view server to the client. The first message on the stream gives the address of the view server, and the client sends its requests for the session to that address.
+
+A **viewport** is what one client sees of one node: the node, the parameter values that the client chose, and the matching rows. Viewports with the same values share a binding. For each binding, the view server keeps the current rows in a **store**.
+
+A viewport gets a **snapshot** of all its rows when its store is ready, and after that a diff for each tick. When a client changes the values of a viewport, the viewport keeps its old rows until the new store is ready. Then the client gets only the difference between the two.
+
+## Ticks reach a session at once
+
+A view server holds tick *t* until every node that a session shows has progress past *t*. Then it sends the session all the diffs of that tick as one update. So the viewports of one client always agree. For example, a table of orders and a total of the same orders always show the same tick.
+
+Only viewports whose snapshot is ready take part. A failed node leaves the group, and one session never waits for another.
+
+## The path of a change
+
+Here is what happens to one new record, from the source to the screen:
+
+1. A worker reads the record from its source part. The upsert source turns it into two diffs, which remove the old row and add the new row.
+2. In the same tick, the diffs flow through every view node that reads the source.
+3. The export of each subscribed node sends its diffs, and then its progress, to the view servers that subscribe.
+4. When progress from every worker group passes the tick, the view server applies the tick to its stores.
+5. The view server sends each session the diffs of the tick for all its viewports, as rows in the Arrow format.
+6. The client applies the diffs, and the screen shows the change.
