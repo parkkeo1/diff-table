@@ -21,7 +21,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 4. **Each protocol is in one place.** The prototype spreads its message types over `engine::link`, `view::compute`, the protobuf in `wire`, and conversion code in the services. Here, each boundary has one set of types.
 5. **One set of schema types.** The prototype has both `plan::DType` and `row::ColumnType`. Here, one base crate owns them.
 6. **The memory source becomes a general feed.** An application pushes rows into a **feed**, for example from its own Kafka consumer. So an application can ingest data without writing a source kind.
-7. **The client protocol is language-agnostic, not a custom WebSocket protocol made for Python.** We recommend ConnectRPC, so any language can generate a client from its `.proto` files.
+7. **The client protocol is language-agnostic, not a custom WebSocket protocol made for Python.** It is ConnectRPC, so any language can generate a client from its `.proto` files.
 8. **The links between our own processes are Rust-native.** They use no gRPC, no protobuf, and no ConnectRPC, only our own Rust message types (see Decisions).
 9. **The docs are an mdBook**, not planning documents and ADRs.
 10. **The demos use a Rust client and a ratatui TUI**, not a Python dashboard.
@@ -32,7 +32,27 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **The three internal boundaries:** view server to coordinator (control), view server to worker groups (rows), and coordinator to worker groups (commands, reports, generations).
 - **Serialization of control messages: postcard.** It is serde-based, actively maintained, and widely used. bincode is unmaintained since its 3.0.0 release in December 2025, and timely still uses bincode 1.3 internally. Control messages are few, so the format is not on the hot path.
 - **Serialization of rows: our own flat batch.** A batch holds the times, the diffs, the offsets, and one buffer of key and row bytes. Our rows are already bytes, so encoding is a copy, and decoding takes slices of one `Bytes` buffer, with no allocation for each row. rkyv is the alternative if benchmarks show a need.
-- **Client protocol: ConnectRPC (recommended, not yet confirmed).** It applies only to the protocol between clients and view servers, never to the links between our own processes. We use the official `connectrpc` crate (connectrpc/connect-rust). It is Tower-based, it mounts in axum, and it passes the full Connect conformance suite. It also serves gRPC and gRPC-Web clients from the same handlers. `build.rs` generates the code with `connectrpc-build` and `.use_buf()`, which runs `buf build` for the descriptors. So the Buf CLI must be on `PATH`. We use no `buf generate` and no local protoc plugins.
+- **Client protocol: ConnectRPC.** It applies only to the protocol between clients and view servers, never to the links between our own processes. We use the official `connectrpc` crate (connectrpc/connect-rust). It is Tower-based, it mounts in axum, and it passes the full Connect conformance suite. It also serves gRPC and gRPC-Web clients from the same handlers.
+- **Code generation for the client protocol.** We follow [Generating code at build time](https://connectrpc.com/docs/rust/getting-started/#generating-code-at-build-time). We add the build dependency with `cargo add --build connectrpc-build`, and `build.rs` calls `.use_buf()`, which runs `buf build` for the descriptors. So the Buf CLI must be on `PATH`. We use no `buf generate` and no local protoc plugins.
+
+  ```rust
+  // build.rs
+  fn main() {
+      connectrpc_build::Config::new()
+          .files(&["diff_table/v1/view.proto"])
+          .use_buf()
+          .include_file("_connectrpc.rs")
+          .compile()
+          .unwrap();
+  }
+  ```
+
+  The library code includes the generated code with `pub mod proto { connectrpc::include_generated!(); }`.
+- **Plans have one internal form and one public form, and neither is JSON.** The Rust IR in `diff-table-plan` is the source of truth for the type checker, plan reuse, and the compiler. Internal links send the IR itself with serde and postcard, with no extra model. The client protocol has its own protobuf messages for plans in `diff-table-api`, and the view server converts them to the IR once, at the edge. So the IR can change without a break for clients.
+  - In the prototype, the IR's serde shape was the public JSON format, with untagged literals for Python. A non-self-describing format cannot read that, so the internal link wrapped each plan as JSON inside bincode. We do not do this.
+  - The plan protobuf mirrors the IR one to one, with a `oneof` for each Rust enum. Exhaustive matches in both directions and a round-trip property test (IR to proto to IR) keep the two forms the same. `buf breaking` checks compatibility before a release.
+  - The IR uses no serde features that only self-describing formats read, such as `untagged`, `flatten`, or `serde_json::Value`. Bindings carry typed literals, not JSON bytes.
+  - The Rust client depends on `diff-table-plan`, so Rust users build plans with the IR's typed builders, and the client converts them to protobuf. Other languages build the generated messages. We do not use Substrait, because it cannot express parameters, bindings, or pages.
 - **Shape of the client API.** A session is one server-streaming call that carries events: snapshots, diffs, progress, status, and errors. Viewports change through unary calls on the session. Browsers and HTTP/1.1 support these two call types, but not client or bidirectional streaming. Rows travel as Arrow IPC in `bytes` fields.
 - **Docs: an mdBook in `book/`.** The book holds the guide and the concepts, and rustdoc holds the API reference. A small crate includes each chapter as a doc comment, so `cargo test` compiles every code sample, as timely and differential do.
 - **Binaries in `apps/`:** `diff-table-demo` runs every role in one process with the TUI. One `diff-table` binary has the subcommands `coordinator`, `worker`, and `view-server` for the multi-process setup, and a TUI binary connects to any view server.
@@ -60,7 +80,7 @@ Do the steps in this order. Each step ports its tests with its code.
 - [x] Set up the workspace skeleton.
 - [ ] 1. Set up the book and its doctest crate. Write the overview chapters from the prototype's PROJECT.md: features, data model, data patterns, scale assumptions, and non-goals.
 - [ ] 2. Port `diff-table-data`, and merge the two sets of schema types.
-- [ ] 3. Review the plan IR and the plan language (the Incremental-style model). Then port `diff-table-plan`.
+- [ ] 3. Review the plan IR and the plan language (the Incremental-style model). Then port `diff-table-plan`, without the serde features of the prototype's JSON format.
 - [ ] 4. Design `diff-table-link`: the messages and traits of the three boundaries, the direct row path, and the flat batch. Write the design in the book first.
 - [ ] 5. Port `diff-table-compute` from the prototype's engine, with rows sent to view servers, not to the coordinator.
 - [ ] 6. Port `diff-table-coordinator`, without timely and without rows.
@@ -74,6 +94,5 @@ Do the steps in this order. Each step ports its tests with its code.
 ## Open questions
 
 1. **The dictionary authority.** In the prototype, worker groups ask the coordinator for each string they have not seen, during ingest. That is data work. Where does the authority live, or do we design dictionaries again for many processes?
-2. **Plans in the client protocol.** Do we write plans as protobuf messages, so every language gets typed builders, or as JSON in one field?
-3. **Many view servers behind one address.** The unary calls of a session must reach the view server that holds its stream. Do we route by a session ID that names the server, or require sticky routing?
-4. **Channels for sync and async code.** Timely workers are plain threads, and view servers use tokio. Do we use one channel crate that works from both, or crossbeam-channel with a bridge task?
+2. **Many view servers behind one address.** The unary calls of a session must reach the view server that holds its stream. Do we route by a session ID that names the server, or require sticky routing?
+3. **Channels for sync and async code.** Timely workers are plain threads, and view servers use tokio. Do we use one channel crate that works from both, or crossbeam-channel with a bridge task?
