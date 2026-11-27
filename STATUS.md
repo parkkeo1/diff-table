@@ -1,0 +1,79 @@
+# Status
+
+diff-table is the production form of the research prototype in `~/code/diff-data`. We do not move code across blindly. We review each part, and we design the crates again where the prototype's boundaries are not clean. This file holds our goals, the ways we differ from the prototype, our decisions, and the order of the work.
+
+## Goals
+
+- **A library first.** diff-table is a set of reusable building blocks that compose well and are easy to learn. Each crate has one concern and a clear API boundary. A library crate owns no runtime, config files, signals, or concrete connector. Applications own them.
+- **Single process and multi-process, with one API.** A single process runs all the roles. A multi-process setup runs them in separate processes. In both setups, all the workers of a cluster form one timely computation.
+- **Three roles.** The **coordinator** manages the graph and the sessions. There is one for each cluster, so it is a single point of failure, and that is acceptable for now. A **worker group** runs timely workers. A **view server** serves clients, and we run more of them for more clients.
+- **Not tied to a connector.** We ship no Kafka connector and no Avro decoder. The concepts, docs, and logic do not depend on any one source kind.
+- **Fast links between our processes.** They are Rust-native, with low latency and high throughput. Each link has one interface, and only its implementation changes between one process and many.
+- **A language-agnostic client protocol.** The first client is in Rust. Other clients, for example Python and web, come later on the same protocol.
+- **Same requirements as the prototype.** The data patterns, transforms, scale, and data assumptions of `diff-data/docs/PROJECT.md` stay. We write them again as clear feature docs, not as a research plan.
+- **References:** Jane Street's [Incremental](https://github.com/janestreet/incremental) is a reference, but not a submodule. This repo has no ADRs.
+
+## How we differ from the prototype
+
+1. **The coordinator does control work only, and it does not depend on timely.** In the prototype, every export's rows go from all workers to worker 0 through the control dataflow, then over the link to the coordinator. The coordinator merges them into events, adds dictionary strings, and buffers them in each session's outbox. It also answers dictionary requests from other processes while they ingest rows. Here, the coordinator never sees a row. It owns the catalog, plan checks, plan reuse, reference counts, sessions, binding IDs, the order of commands, failures, measures, generations, and the list of worker groups.
+2. **Rows go straight from workers to view servers.** Each worker group sends its share of each subscription to each view server that subscribes. It sends the rows, the dictionary strings they use, and its progress. A view server applies a tick when every worker group of the generation reports progress past it. The outbox moves to the worker group's connection to each view server, and it never blocks a timely worker.
+3. **The core state machines do no I/O.** The coordinator and the view server's hub hold state and decide, and transports and runtimes wrap them. The prototype did this for the hub only.
+4. **Each protocol is in one place.** The prototype spreads its message types over `engine::link`, `view::compute`, the protobuf in `wire`, and conversion code in the services. Here, each boundary has one set of types.
+5. **One set of schema types.** The prototype has both `plan::DType` and `row::ColumnType`. Here, one base crate owns them.
+6. **The memory source becomes a general feed.** An application pushes rows into a **feed**, for example from its own Kafka consumer. So an application can ingest data without writing a source kind.
+7. **The client protocol is language-agnostic, not a custom WebSocket protocol made for Python.** We recommend ConnectRPC, so any language can generate a client from its `.proto` files.
+8. **The links between our own processes are Rust-native.** They use no gRPC, no protobuf, and no ConnectRPC, only our own Rust message types (see Decisions).
+9. **The docs are an mdBook**, not planning documents and ADRs.
+10. **The demos use a Rust client and a ratatui TUI**, not a Python dashboard.
+
+## Decisions
+
+- **Internal links.** Each boundary is a link trait with message types. In one process, a link is channels, and nothing is serialized. Between processes, a link is tokio TCP with length-prefixed frames and a version handshake. Every process of a cluster runs the same build.
+- **The three internal boundaries:** view server to coordinator (control), view server to worker groups (rows), and coordinator to worker groups (commands, reports, generations).
+- **Serialization of control messages: postcard.** It is serde-based, actively maintained, and widely used. bincode is unmaintained since its 3.0.0 release in December 2025, and timely still uses bincode 1.3 internally. Control messages are few, so the format is not on the hot path.
+- **Serialization of rows: our own flat batch.** A batch holds the times, the diffs, the offsets, and one buffer of key and row bytes. Our rows are already bytes, so encoding is a copy, and decoding takes slices of one `Bytes` buffer, with no allocation for each row. rkyv is the alternative if benchmarks show a need.
+- **Client protocol: ConnectRPC (recommended, not yet confirmed).** It applies only to the protocol between clients and view servers, never to the links between our own processes. We use the official `connectrpc` crate (connectrpc/connect-rust). It is Tower-based, it mounts in axum, and it passes the full Connect conformance suite. It also serves gRPC and gRPC-Web clients from the same handlers. `build.rs` generates the code with `connectrpc-build` and `.use_buf()`, which runs `buf build` for the descriptors. So the Buf CLI must be on `PATH`. We use no `buf generate` and no local protoc plugins.
+- **Shape of the client API.** A session is one server-streaming call that carries events: snapshots, diffs, progress, status, and errors. Viewports change through unary calls on the session. Browsers and HTTP/1.1 support these two call types, but not client or bidirectional streaming. Rows travel as Arrow IPC in `bytes` fields.
+- **Docs: an mdBook in `book/`.** The book holds the guide and the concepts, and rustdoc holds the API reference. A small crate includes each chapter as a doc comment, so `cargo test` compiles every code sample, as timely and differential do.
+- **Binaries in `apps/`:** `diff-table-demo` runs every role in one process with the TUI. One `diff-table` binary has the subcommands `coordinator`, `worker`, and `view-server` for the multi-process setup, and a TUI binary connects to any view server.
+- **Demo data:** a generator of options `orders` and `greeks`, as in the prototype's demo, with a live lookup join of the two. It is also the reference example of a source kind.
+
+## Proposed crates
+
+| Crate | Contents | Heavy dependencies |
+|---|---|---|
+| `diff-table-data` | Schema types, values, the row format, dictionaries | none |
+| `diff-table-plan` | The plan IR, expressions, the type checker, parameters | none |
+| `diff-table-link` | Internal message types, link traits, in-process links, and the TCP transport behind the feature `tcp` | serde, tokio (`tcp`) |
+| `diff-table-compute` | Sources, upsert, the feed, the compiler, the node host, the control dataflow, the worker group's row streams | timely, differential |
+| `diff-table-coordinator` | Catalog, plan reuse, sessions, generations, the worker group list | none |
+| `diff-table-view` | The hub, bindings, stores, Arrow encoding | arrow |
+| `diff-table-api` | The client protocol: `.proto` files and the generated Connect code | connectrpc |
+| `diff-table-server` | The client API of a view server, as an axum router | axum |
+| `diff-table-client` | The Rust client: sessions, viewports, rows as Arrow batches | connectrpc |
+| `diff-table` | The facade, and the assembly of roles into processes | |
+
+## Plan
+
+Do the steps in this order. Each step ports its tests with its code.
+
+- [x] Set up the workspace skeleton.
+- [ ] 1. Set up the book and its doctest crate. Write the overview chapters from the prototype's PROJECT.md: features, data model, data patterns, scale assumptions, and non-goals.
+- [ ] 2. Port `diff-table-data`, and merge the two sets of schema types.
+- [ ] 3. Review the plan IR and the plan language (the Incremental-style model). Then port `diff-table-plan`.
+- [ ] 4. Design `diff-table-link`: the messages and traits of the three boundaries, the direct row path, and the flat batch. Write the design in the book first.
+- [ ] 5. Port `diff-table-compute` from the prototype's engine, with rows sent to view servers, not to the coordinator.
+- [ ] 6. Port `diff-table-coordinator`, without timely and without rows.
+- [ ] 7. Port `diff-table-view`.
+- [ ] 8. Assemble a single process in the facade. Add the test harness and the oracle test.
+- [ ] 9. Write the client protocol in `diff-table-api`, serve it in `diff-table-server`, and build `diff-table-client`.
+- [ ] 10. Add the TCP transport and the multi-process assembly: worker groups join, generations, and row streams between processes.
+- [ ] 11. Build the apps: the generator, the single-process demo with the TUI, and the multi-process binary.
+- [ ] 12. Port the benchmarks, and measure the link formats.
+
+## Open questions
+
+1. **The dictionary authority.** In the prototype, worker groups ask the coordinator for each string they have not seen, during ingest. That is data work. Where does the authority live, or do we design dictionaries again for many processes?
+2. **Plans in the client protocol.** Do we write plans as protobuf messages, so every language gets typed builders, or as JSON in one field?
+3. **Many view servers behind one address.** The unary calls of a session must reach the view server that holds its stream. Do we route by a session ID that names the server, or require sticky routing?
+4. **Channels for sync and async code.** Timely workers are plain threads, and view servers use tokio. Do we use one channel crate that works from both, or crossbeam-channel with a bridge task?

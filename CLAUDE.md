@@ -2,6 +2,8 @@
 
 diff-table is a library for building, orchestrating, and running live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
 
+Read [`STATUS.md`](STATUS.md) for the goals, the approach, and the order of the work. Do the steps of its plan in order. When you finish a step, check it off, and update the file when a decision changes.
+
 ## References
 
 A local copy of the Rust API Guidelines is in `refs/` as a git submodule. Read it before you go to the network. Do not edit it.
