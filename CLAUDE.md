@@ -1,0 +1,24 @@
+# Agent Instructions
+
+diff-table is a library for building, orchestrating, and running live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
+
+## References
+
+A local copy of the Rust API Guidelines is in `refs/` as a git submodule. Read it before you go to the network. Do not edit it.
+
+## Skills
+
+- **Rust:** Follow [`rust-skills`](.claude/skills/rust-skills/SKILL.md) when you write, review, or refactor Rust code. For public APIs (names, traits, docs, crate layout), follow the Rust API Guidelines in `refs/api-guidelines/src` (start at `checklist.md`).
+- **Writing:** Write plain, natural prose, like the Rust Book and the Rust API Guidelines. Use full sentences that a person would say, and use "we" and "you" where they read well. Do not write clipped fragments, glossary-style definitions, or strings of short claims.
+  - For docs, code comments, commit messages, and conversation, use the STE-flavored mode of [`asd-ste100`](.claude/skills/asd-ste100/SKILL.md). Apply its structural rules in full: active voice, simple tenses, no phrasal verbs, no semicolons, sentences of 25 words or fewer, one topic per paragraph, and lists for three or more steps. Treat its word-choice rules as advice only.
+  - For log and error messages, use its strict mode.
+
+## Checks
+
+Before each commit, run these from the repo root. Each one must pass.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
