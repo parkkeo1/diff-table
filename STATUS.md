@@ -15,7 +15,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## How we differ from the prototype
 
-1. **The coordinator does control work only, and it does not depend on timely.** In the prototype, every export's rows go from all workers to worker 0 through the control dataflow, then over the link to the coordinator. The coordinator merges them into events, adds dictionary strings, and buffers them in each session's outbox. It also answers dictionary requests from other processes while they ingest rows. Here, the coordinator never sees a row. It owns the catalog, plan checks, plan reuse, reference counts, sessions, binding IDs, the order of commands, failures, measures, generations, and the list of worker groups.
+1. **The coordinator does control work, and it does not depend on timely.** In the prototype, every export's rows go from all workers to worker 0 through the control dataflow, then over the link to the coordinator. The coordinator merges them into events, adds dictionary strings, and buffers them in each session's outbox. Here, the coordinator never sees a row. It owns the catalog, plan checks, plan reuse, reference counts, sessions, binding IDs, the order of commands, failures, measures, generations, and the list of worker groups. It also stays the dictionary authority, as in the prototype (see Decisions).
 2. **Rows go straight from workers to view servers.** Each worker group sends its share of each subscription to each view server that subscribes. It sends the rows, the dictionary strings they use, and its progress. A view server applies a tick when every worker group of the generation reports progress past it. The outbox moves to the worker group's connection to each view server, and it never blocks a timely worker.
 3. **The core state machines do no I/O.** The coordinator and the view server's hub hold state and decide, and transports and runtimes wrap them. The prototype did this for the hub only.
 4. **Each protocol is in one place.** The prototype spreads its message types over `engine::link`, `view::compute`, the protobuf in `wire`, and conversion code in the services. Here, each boundary has one set of types.
@@ -38,7 +38,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 ## Decisions
 
 - **Internal links.** Each boundary is a link trait with message types. In one process, a link is channels, and nothing is serialized. Between processes, a link is tokio TCP with length-prefixed frames and a version handshake. Every process of a cluster runs the same build.
-- **The three internal boundaries:** view server to coordinator (control), view server to worker groups (rows), and coordinator to worker groups (commands, reports, generations).
+- **The three internal boundaries:** view server to coordinator (control), view server to worker groups (rows), and coordinator to worker groups (commands, reports, generations, dictionaries).
 - **Serialization of control messages: postcard.** It is serde-based, actively maintained, and widely used. bincode is unmaintained since its 3.0.0 release in December 2025, and timely still uses bincode 1.3 internally. Control messages are few, so the format is not on the hot path.
 - **Serialization of rows: our own flat batch.** A batch holds the times, the diffs, the offsets, and one buffer of key and row bytes. Our rows are already bytes, so encoding is a copy, and decoding takes slices of one `Bytes` buffer, with no allocation for each row. rkyv is the alternative if benchmarks show a need.
 - **Client protocol: ConnectRPC.** It applies only to the protocol between clients and view servers, never to the links between our own processes. We use the official `connectrpc` crate (connectrpc/connect-rust). It is Tower-based, it mounts in axum, and it passes the full Connect conformance suite. It also serves gRPC and gRPC-Web clients from the same handlers.
@@ -66,6 +66,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **The row path.** Each pair of a view server and a worker group has one connection, and all the subscriptions between them share it. A subscription starts with a request to the coordinator, which tells the worker groups to send its rows to that view server.
 - **A session sees each tick at once.** A view server holds tick *t* until every node that a session shows has progress past *t*. Then it sends the session all the diffs of that tick as one update. So the viewports of one client always agree. Only viewports whose snapshot is ready take part, a failed node leaves the group, and one session never waits for another.
 - **Many view servers.** Each view server is its own HTTP server, with its own host and port. The first message on a session stream gives the client the address of its view server, and the client sends the session's unary calls there. A load balancer only spreads new sessions, and it needs no sticky routing.
+- **The coordinator is the dictionary authority.** Each process holds a full copy of each dictionary in memory, and the same string has the same dense `u32` ID in every process. When a worker group meets a string or an ID that it has not seen, it asks the coordinator, and keeps the answer. This happens mostly while a table loads, because only strings with few values use dictionaries. It is the one job of the coordinator that is near the data. Later, we can move the authority to its own process, which scales on its own. The link trait keeps that change small. We use no key-value store, because the problem is agreement across the cluster, not storage, and we keep no durable state.
 - **Channels: flume.** In-process links use flume, which works from timely's threads and from tokio tasks.
 - **Failures on the row path.** When a row connection breaks, the view server treats it as a lost session. It connects again, subscribes again, and gets a new snapshot. Each connection has an outbox, as in the prototype. The outbox merges the rows that wait, and it ends the connection when it grows past a limit.
 - **Backpressure on sources.** A feed is bounded. When it is full, a push waits, so the application slows its upstream source, such as a Kafka consumer, and memory does not grow. A metric shows the backlog.
@@ -92,7 +93,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 | `diff-table-plan` | The plan IR, expressions, the type checker, parameters | none |
 | `diff-table-link` | Internal message types, link traits, in-process links, and the TCP transport behind the feature `tcp` | serde, tokio (`tcp`) |
 | `diff-table-compute` | Sources, upsert, the feed, the compiler, the node host, the control dataflow, the worker group's row streams | timely, differential |
-| `diff-table-coordinator` | Catalog, plan reuse, sessions, generations, the worker group list | none |
+| `diff-table-coordinator` | Catalog, plan reuse, sessions, generations, the worker group list, the dictionary authority | none |
 | `diff-table-view` | The hub, bindings, stores, Arrow encoding | arrow |
 | `diff-table-api` | The client protocol: `.proto` files and the generated Connect code | connectrpc |
 | `diff-table-server` | The client API of a view server, as an axum router | axum |
@@ -121,5 +122,4 @@ Do the steps in this order. Each step ports its tests with its code.
 
 ## Open questions
 
-1. **The dictionary authority.** Each process holds a full copy of each dictionary in memory. Strings with few values take dense `u32` IDs, and the IDs must be the same in every process. We recommend a small in-memory authority on worker group 0, not on the coordinator. It gives each new ID and sends each new pair of ID and string to every worker group. A key-value store does not fit: the problem is agreement across the cluster, not storage, and we keep no durable state. This needs confirmation.
-2. **The retention policy of append-only sources.** We decide it when we build them.
+1. **The retention policy of append-only sources.** We decide it when we build them.
