@@ -95,6 +95,40 @@ A `static` already shares its value with the whole program, so it needs no `Arc`
 static, wrap the value in a `Mutex` or use an atomic, as in `static COUNT: AtomicU64`. Use
 `thread_local!` with a `Cell` or a `RefCell` for state that each thread keeps for itself.
 
+## What each type costs
+
+None of these types is free, so use them sparingly. The cost rarely matters at setup or once
+for each batch. It matters a lot once for each record, row, or message on a hot path. The
+numbers below are rough orders of size on current hardware. Measure before you trust them for
+a decision.
+
+| Type | Cost of each use | Hidden costs |
+|---|---|---|
+| `Box<T>` | One allocation and one free, about 20 to 50 ns each | Each read follows a pointer, which can miss the cache |
+| `Box<dyn Trait>` | Same as `Box`, and each call goes through a vtable | The compiler cannot inline the call |
+| `Rc<T>` | A clone or a drop changes a plain count, about 1 ns | Two extra words in each allocation, and a pointer to follow |
+| `Arc<T>` | A clone or a drop is an atomic add, about 5 ns on one core | When many cores clone the same `Arc`, its count moves between their caches. Each operation can then take 50 to 200 ns |
+| `Cell<T>` | About zero | It stops some optimizations of the value |
+| `RefCell<T>` | A check and an update of a borrow flag | A panic path in each borrow |
+| `Mutex<T>` | One atomic operation to lock and one to unlock, about 20 ns with no contention | With contention, threads wait, and can sleep in the kernel |
+| `RwLock<T>` | Like `Mutex`, but a read lock also writes to the lock | Readers on many cores contend on that write. For short reads it is often slower than a `Mutex` |
+| Atomics | About 1 to 5 ns with no contention | Two hot atomics on one cache line slow each other (false sharing) |
+
+From this table come four rules for hot paths:
+
+- **Do not allocate for each record.** Reuse buffers, write into a `Vec` that you `clear`, and
+  keep data in flat arrays or byte strings, not in a `Box` for each item.
+- **Do not clone an `Arc` for each record.** Pass `&T`, or borrow from the `Arc` for the whole
+  batch. Clone it once for each thread or task.
+- **Do not take a lock for each record.** Take it once for each batch. Better, keep state that
+  is local to each thread, with no lock, and merge or publish it now and then.
+- **Prefer generics to `dyn` in inner loops.** Keep `dyn` at the edges of the system, where a
+  call happens once for each batch or each request.
+
+Code that runs on one thread for its whole life, such as the state of one dataflow operator,
+needs no `Arc` and no lock. Use plain `&mut`, or `Rc` and `RefCell` if the state must be
+shared within that thread.
+
 ## What to look for in a review
 
 - An `Arc<Mutex<T>>` that never leaves one thread. Use `Rc<RefCell<T>>`, or remove the sharing.
@@ -106,6 +140,9 @@ static, wrap the value in a `Mutex` or use an atomic, as in `static COUNT: Atomi
 - `Box<Vec<T>>` or `Box<String>`. The vector already lives on the heap.
 - `Arc<String>` or `Arc<Vec<T>>` for data that does not change. Use `Arc<str>` or `Arc<[T]>`.
 - `Box<dyn Trait>` where a generic parameter would work and the code needs no mix of types.
+- An allocation, an `Arc` clone, a lock, or a `dyn` call inside a loop over records.
+- An `RwLock` that many threads read in a hot loop. Give each thread a local cache in front of
+  it, or publish a new immutable snapshot (`Arc<T>`) when the data changes.
 
 ## Source
 
