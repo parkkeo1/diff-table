@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/diff-table"]
+members = ["book", "crates/diff-table"]
 exclude = ["refs"]
 resolver = "3"
 

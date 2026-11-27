@@ -1,0 +1,12 @@
+[package]
+name = "diff-table-book"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Compiles the code samples of the diff-table book with `cargo test`."
+
+[lints]
+workspace = true

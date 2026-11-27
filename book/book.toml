@@ -1,0 +1,13 @@
+[book]
+title = "diff-table"
+description = "Live, ticking tables as incremental views, built on timely and differential dataflow in Rust."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "build"
+# A chapter in SUMMARY.md with no file is an error, not an empty page.
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/parkkeo1/diff-table"
