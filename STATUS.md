@@ -26,6 +26,15 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 9. **The docs are an mdBook**, not planning documents and ADRs.
 10. **The demos use a Rust client and a ratatui TUI**, not a Python dashboard.
 
+## Scope of the first version
+
+- **Sources:** upsert sources and the feed. Append-only sources come later, with a retention policy that we decide then.
+- **Joins:** we port the prototype's lookup join, which matches each row with at most one row of a second table. General joins come later, and they replace it.
+- **Built-in Rust dataflows:** an application can define dataflows in Rust with normal timely and differential operators. Each one is published as a node that client views can read. The trait lives in `diff-table-compute`, and we build it after the single-process assembly.
+- **Lists and maps:** we store them and show them, with few operations. We add operations later. Timely and differential put no limit on the data types, so the work is in our row format, our expression evaluator, and our Arrow encoding.
+- **Plan language:** builders in the style of Polars, as in the prototype. Clients in other languages, such as Python, come later, and they build the same protobuf plans.
+- **Time:** each cluster sets its tick interval, for example 100 ms to 500 ms.
+
 ## Decisions
 
 - **Internal links.** Each boundary is a link trait with message types. In one process, a link is channels, and nothing is serialized. Between processes, a link is tokio TCP with length-prefixed frames and a version handshake. Every process of a cluster runs the same build.
@@ -54,6 +63,23 @@ diff-table is the production form of the research prototype in `~/code/diff-data
   - The IR uses no serde features that only self-describing formats read, such as `untagged`, `flatten`, or `serde_json::Value`. Bindings carry typed literals, not JSON bytes.
   - The Rust client depends on `diff-table-plan`, so Rust users build plans with the IR's typed builders, and the client converts them to protobuf. Other languages build the generated messages. We do not use Substrait, because it cannot express parameters, bindings, or pages.
 - **Shape of the client API.** A session is one server-streaming call that carries events: snapshots, diffs, progress, status, and errors. Viewports change through unary calls on the session. Browsers and HTTP/1.1 support these two call types, but not client or bidirectional streaming. Rows travel as Arrow IPC in `bytes` fields.
+- **The row path.** Each pair of a view server and a worker group has one connection, and all the subscriptions between them share it. A subscription starts with a request to the coordinator, which tells the worker groups to send its rows to that view server.
+- **A session sees each tick at once.** A view server holds tick *t* until every node that a session shows has progress past *t*. Then it sends the session all the diffs of that tick as one update. So the viewports of one client always agree. Only viewports whose snapshot is ready take part, a failed node leaves the group, and one session never waits for another.
+- **Many view servers.** Each view server is its own HTTP server, with its own host and port. The first message on a session stream gives the client the address of its view server, and the client sends the session's unary calls there. A load balancer only spreads new sessions, and it needs no sticky routing.
+- **Channels: flume.** In-process links use flume, which works from timely's threads and from tokio tasks.
+- **Failures on the row path.** When a row connection breaks, the view server treats it as a lost session. It connects again, subscribes again, and gets a new snapshot. Each connection has an outbox, as in the prototype. The outbox merges the rows that wait, and it ends the connection when it grows past a limit.
+- **Backpressure on sources.** A feed is bounded. When it is full, a push waits, so the application slows its upstream source, such as a Kafka consumer, and memory does not grow. A metric shows the backlog.
+- **Faults and costs, as in the prototype.** A view that panics fails alone, and the coordinator drops it and the nodes that read it. Each worker reports the time and the records of each view, and the coordinator adds them up.
+- **Slow views are a known limit of the first version.** A tick waits for every view, so a slow view slows the other views on the same workers. Fault containment, cost measures, and separate clusters for heavy views reduce the effect. We design real isolation later.
+- **Generations, as in the prototype.** When a worker group leaves, the coordinator ends the timely computation and starts a new one, which gets its rows again from the sources. View servers connect again and get new snapshots. Tolerance of lost workers comes later (see the book's section on limits).
+- **No quotas or admission control yet.** The book records this as a known gap.
+- **Terms.** We keep the prototype's terms: node, source node, view node, binding, viewport, export, tick, generation, worker group, and coordinator. The book defines each one clearly, in the style of the Rust Book and the Rust API Guidelines.
+- **No security for now.** Internal links use plain TCP. The client API has no auth. Applications get the middleware of axum and tower, and we add nothing more.
+- **Observability.** Libraries emit logs through `tracing` and metrics through `metrics`. Applications install the subscriber and the exporters, for example OpenTelemetry.
+- **Versions.** We follow semver, but we do not publish to crates.io until the implementation is complete. Every crate has `publish = false` until then.
+- **CI: GitHub Actions, only inside the free tier.** One Linux job runs fmt, clippy, and tests, with a cache, a timeout, and runs cancelled by newer pushes. The free tier of a personal account gives $12 of compute each month for private repos, which is about 2,000 minutes of a 2-core Linux runner. Public repos run free. GitHub blocks jobs when the free compute is spent, if the account has no payment method. With a payment method, a budget of $0 with "Stop usage when budget limit is reached" does the same.
+- **Multi-process tests.** Tests start a coordinator, many worker groups, and view servers in one test process, on loopback TCP. So `cargo test` covers the multi-process path.
+- **Row format.** We keep the prototype's row format, and we review it when we port it. Differential's `columnar` module is still experimental, so we do not build on it yet.
 - **Docs: an mdBook in `book/`.** The book holds the guide and the concepts, and rustdoc holds the API reference. A small crate includes each chapter as a doc comment, so `cargo test` compiles every code sample, as timely and differential do.
 - **Binaries in `apps/`:** `diff-table-demo` runs every role in one process with the TUI. One `diff-table` binary has the subcommands `coordinator`, `worker`, and `view-server` for the multi-process setup, and a TUI binary connects to any view server.
 - **Demo data:** a generator of options `orders` and `greeks`, as in the prototype's demo, with a live lookup join of the two. It is also the reference example of a source kind.
@@ -78,21 +104,22 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 Do the steps in this order. Each step ports its tests with its code.
 
 - [x] Set up the workspace skeleton.
-- [ ] 1. Set up the book and its doctest crate. Write the overview chapters from the prototype's PROJECT.md: features, data model, data patterns, scale assumptions, and non-goals.
-- [ ] 2. Port `diff-table-data`, and merge the two sets of schema types.
-- [ ] 3. Review the plan IR and the plan language (the Incremental-style model). Then port `diff-table-plan`, without the serde features of the prototype's JSON format.
-- [ ] 4. Design `diff-table-link`: the messages and traits of the three boundaries, the direct row path, and the flat batch. Write the design in the book first.
-- [ ] 5. Port `diff-table-compute` from the prototype's engine, with rows sent to view servers, not to the coordinator.
-- [ ] 6. Port `diff-table-coordinator`, without timely and without rows.
-- [ ] 7. Port `diff-table-view`.
-- [ ] 8. Assemble a single process in the facade. Add the test harness and the oracle test.
-- [ ] 9. Write the client protocol in `diff-table-api`, serve it in `diff-table-server`, and build `diff-table-client`.
-- [ ] 10. Add the TCP transport and the multi-process assembly: worker groups join, generations, and row streams between processes.
-- [ ] 11. Build the apps: the generator, the single-process demo with the TUI, and the multi-process binary.
-- [ ] 12. Port the benchmarks, and measure the link formats.
+- [ ] 1. Set up CI with GitHub Actions, inside the free tier.
+- [ ] 2. Set up the book and its doctest crate. Write the overview chapters from the prototype's PROJECT.md: features, data model, data patterns, scale assumptions, terms and concepts, known limits, and non-goals.
+- [ ] 3. Port `diff-table-data`. Merge the two sets of schema types, and make list and map types general enough to store and show.
+- [ ] 4. Review the plan IR and the builders in the style of Polars. Then port `diff-table-plan`, without the serde features of the prototype's JSON format.
+- [ ] 5. Design `diff-table-link`: the messages and traits of the three boundaries, the direct row path, and the flat batch. Write the design in the book first.
+- [ ] 6. Port `diff-table-compute` from the prototype's engine, with rows sent to view servers, not to the coordinator.
+- [ ] 7. Port `diff-table-coordinator`, without timely and without rows.
+- [ ] 8. Port `diff-table-view`.
+- [ ] 9. Assemble a single process in the facade. Add the test harness and the oracle test.
+- [ ] 10. Add built-in Rust dataflows: a trait in `diff-table-compute`, with each dataflow published as a node.
+- [ ] 11. Write the client protocol in `diff-table-api`, serve it in `diff-table-server`, and build `diff-table-client`.
+- [ ] 12. Add the TCP transport and the multi-process assembly: worker groups join, generations, and row streams between processes. Add the multi-process tests.
+- [ ] 13. Build the apps: the generator, the single-process demo with the TUI, and the multi-process binary.
+- [ ] 14. Port the benchmarks, and measure the link formats.
 
 ## Open questions
 
-1. **The dictionary authority.** In the prototype, worker groups ask the coordinator for each string they have not seen, during ingest. That is data work. Where does the authority live, or do we design dictionaries again for many processes?
-2. **Many view servers behind one address.** The unary calls of a session must reach the view server that holds its stream. Do we route by a session ID that names the server, or require sticky routing?
-3. **Channels for sync and async code.** Timely workers are plain threads, and view servers use tokio. Do we use one channel crate that works from both, or crossbeam-channel with a bridge task?
+1. **The dictionary authority.** Each process holds a full copy of each dictionary in memory. Strings with few values take dense `u32` IDs, and the IDs must be the same in every process. We recommend a small in-memory authority on worker group 0, not on the coordinator. It gives each new ID and sends each new pair of ID and string to every worker group. A key-value store does not fit: the problem is agreement across the cluster, not storage, and we keep no durable state. This needs confirmation.
+2. **The retention policy of append-only sources.** We decide it when we build them.
