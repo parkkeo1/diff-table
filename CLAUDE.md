@@ -20,13 +20,13 @@ Jane Street's [Incremental](https://github.com/janestreet/incremental) library i
 
 ## Design principles
 
-We use Rust for its speed and for the guarantees of ownership and borrowing. So we write the code to work with the borrow checker, not around it.
+We use Rust for its speed and for the guarantees of ownership and borrowing. So we write the code to work with the borrow checker, not around it. These principles apply two skills: [`rust-skills`](.claude/skills/rust-skills/SKILL.md) for Rust in general, and [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md) for heap data, shared data, and the cost of each pointer type. Read both before you design a crate, and check the code against both before each commit.
 
-- Give each piece of data one clear owner. Lend it with `&T` and `&mut T`, and return borrows such as `&[u8]` when the caller does not need to own the result.
-- Let the caller own buffers. A writer keeps one buffer and reuses it, and a reader works on slices with no copy.
-- Code that runs once for each row must not allocate, clone an `Arc`, take a lock, or make a `dyn` call. Do that work once for each batch, or keep state local to each worker thread.
-- Use a smart pointer, a cell, or a lock only when plain ownership cannot express the design. Say why in a comment if the reason is not clear.
-- Measure before you optimize, and record the result in STATUS.md.
+- Give each piece of data one clear owner. Lend it with `&T` and `&mut T`, and return borrows such as `&[u8]` when the caller does not need to own the result. See [`own-borrow-over-clone`](.claude/skills/rust-skills/rules/own-borrow-over-clone.md), [`own-slice-over-vec`](.claude/skills/rust-skills/rules/own-slice-over-vec.md), and [`own-lifetime-elision`](.claude/skills/rust-skills/rules/own-lifetime-elision.md).
+- Let the caller own buffers. A writer keeps one buffer and reuses it, and a reader works on slices with no copy. See [`mem-reuse-collections`](.claude/skills/rust-skills/rules/mem-reuse-collections.md), [`mem-with-capacity`](.claude/skills/rust-skills/rules/mem-with-capacity.md), and [`mem-zero-copy`](.claude/skills/rust-skills/rules/mem-zero-copy.md).
+- Code that runs once for each row must not allocate, clone an `Arc`, take a lock, or make a `dyn` call. Do that work once for each batch, or keep state local to each worker thread. See "What each type costs" in [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md), and [`trait-dyn-vs-generic`](.claude/skills/rust-skills/rules/trait-dyn-vs-generic.md).
+- Use a smart pointer, a cell, or a lock only when plain ownership cannot express the design. Pick the type with the table in [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md), and say why in a comment if the reason is not clear. See also [`own-arc-shared`](.claude/skills/rust-skills/rules/own-arc-shared.md), [`own-rwlock-readers`](.claude/skills/rust-skills/rules/own-rwlock-readers.md), and [`conc-scoped-threads`](.claude/skills/rust-skills/rules/conc-scoped-threads.md).
+- Measure before you optimize, and record the result in STATUS.md. See [`perf-profile-first`](.claude/skills/rust-skills/rules/perf-profile-first.md), [`anti-premature-optimize`](.claude/skills/rust-skills/rules/anti-premature-optimize.md), and [`test-criterion-bench`](.claude/skills/rust-skills/rules/test-criterion-bench.md).
 
 ## Skills
 

@@ -144,6 +144,15 @@ shared within that thread.
 - An `RwLock` that many threads read in a hot loop. Give each thread a local cache in front of
   it, or publish a new immutable snapshot (`Arc<T>`) when the data changes.
 
+## Related rules
+
+The [`rust-skills`](../rust-skills/SKILL.md) skill has a rule file for each type here, with
+longer examples: `own-arc-shared`, `own-rc-single-thread`, `own-refcell-interior`,
+`own-mutex-interior`, `own-rwlock-readers`, `own-move-large`, `mem-box-large-variant`,
+`mem-boxed-slice`, `conc-atomic-ordering`, `conc-scoped-threads`, `conc-thread-local`, and
+`trait-dyn-vs-generic`. They are in `../rust-skills/rules/`. This skill puts them side by side
+and adds their costs.
+
 ## Source
 
 This skill builds on a Reddit answer to "When should I use Box, Arc, Rc, Cell, and RefCell?"
