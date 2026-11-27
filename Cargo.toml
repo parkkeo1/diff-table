@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/diff-table"]
+members = ["book", "crates/data", "crates/diff-table"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -10,6 +10,16 @@ license = "MIT"
 repository = "https://github.com/parkkeo1/diff-table"
 keywords = ["dataflow", "incremental", "differential", "streaming", "views"]
 categories = ["database-implementations", "concurrency"]
+
+[workspace.dependencies]
+# Workspace crates.
+diff-table-data = { path = "crates/data" }
+
+# Third-party crates: every version is set here once.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+rustc-hash = "2.1"
+serde = { version = "1", features = ["derive", "rc"] }
+thiserror = "2"
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: a module may allow it with a SAFETY comment (for example, a global allocator).

@@ -39,7 +39,7 @@ A string column with many distinct values, such as a record ID or a note, stores
 
 ## The row format
 
-diff-table stores keys and rows as bytes in its own **row format**. Numbers take a fixed size, dictionary strings take an ID, and other strings and lists take a length and their bytes. A row does not store an offset for each column. A row of more than 32 columns stores the offset of each block of 32 columns. So a reader finds any column after at most 31 values.
+diff-table stores keys and rows as bytes in its own **row format**. A float takes 8 bytes. An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space. A dictionary string takes its ID, and other strings take a length and their bytes. A list or a map takes a count, a bitmap of its nulls, and its elements, and lists and maps can hold other lists and maps. A row does not store an offset for each column. A row of more than 32 columns stores the offset of each block of 32 columns. So a reader finds any column after at most 31 values.
 
 ## Partitions and workers
 

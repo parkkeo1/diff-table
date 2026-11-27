@@ -85,6 +85,17 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Binaries in `apps/`:** `diff-table-demo` runs every role in one process with the TUI. One `diff-table` binary has the subcommands `coordinator`, `worker`, and `view-server` for the multi-process setup, and a TUI binary connects to any view server.
 - **Demo data:** a generator of options `orders` and `greeks`, as in the prototype's demo, with a live lookup join of the two. It is also the reference example of a source kind.
 
+## Notes from the work
+
+These are decisions and findings from the steps so far. Later steps must apply them.
+
+- **Step 3, schema types.** A `Column` holds a `Field` (name, logical `DataType`, nullable) and its `Encoding`. This replaces the two lists of the prototype. `Encoding::of` gives the default encoding of a type, and `Encoding::with_dictionary` puts every text position of a column in one dictionary.
+- **Step 3, dictionaries.** A `DictionaryId` names each dictionary in the cluster, in place of the column number in the dictionaries of one source. So any column of any node, such as both sides of a join, can use any dictionary. The coordinator gives these IDs. Calls to a `DictionaryAuthority` return a `Result`, not a panic, and the texts are `Arc<[u8]>`, shared by the map and the list of IDs. `Dictionary::learn` records a pair that arrives with rows, for view servers.
+- **Step 3, enums.** A row stores an `Enum` as the index of its symbol, with the `Int` encoding, so enums sort in the order of their symbols. The prototype stored them as text. The compiler port (step 6) must follow this.
+- **Step 3, lists and maps.** `Encoding::List` and `Encoding::Map` nest to any depth, with a null bitmap for the elements. They replace `FloatList` and `DictFloatMap`.
+- **Audit against rust-skills.** serde is a normal dependency of the data crate, not a feature, because every role sends these types over links (an exception to `api-serde-optional`). Only the error enums are `#[non_exhaustive]`. The core enums stay exhaustive, so a new variant fails the build in each crate that must handle it (`pat-exhaustive-enum`). Shared and mutated data across threads uses `RwLock` in an `Arc`, and nothing uses `Rc` or `RefCell`.
+- **Deferred.** The row benchmarks of the prototype, a release profile with LTO, and a CI check of the MSRV come with step 14.
+
 ## Proposed crates
 
 | Crate | Contents | Heavy dependencies |
@@ -107,7 +118,7 @@ Do the steps in this order. Each step ports its tests with its code, and it upda
 - [x] Set up the workspace skeleton.
 - [x] 1. **CI.** Add one GitHub Actions workflow that runs fmt, clippy, and the tests on Linux. Keep it inside the free tier: a cache, a timeout, newer pushes cancel older runs, and changes to the Markdown files at the repo root do not start a run.
 - [x] 2. **The book.** Set up the mdBook in `book/`, and the crate that compiles its code samples with `cargo test`. Write the overview chapters from the prototype's PROJECT.md: the features, the data model, the data patterns, the scale and data assumptions, the terms and concepts, the known limits, and the non-goals. Add the book and the link to Incremental to CLAUDE.md.
-- [ ] 3. **`diff-table-data`.** Port the row format and the dictionaries, with the dictionary authority as a trait. Merge `plan::DType` and `row::ColumnType` into one set of schema types. Make list and map types general enough to store and show.
+- [x] 3. **`diff-table-data`.** Port the row format and the dictionaries, with the dictionary authority as a trait. Merge `plan::DType` and `row::ColumnType` into one set of schema types. Make list and map types general enough to store and show.
 - [ ] 4. **`diff-table-plan`.** Review the plan IR and the builders in the style of Polars, then port them. Remove the serde features that only JSON can read, and use typed literals for bindings.
 - [ ] 5. **The design of `diff-table-link`.** Write the design in the book first: the messages and traits of the three boundaries, the direct row path, the flat batch, the version handshake, and the outbox of each row connection. Then build the message types and the in-process links on flume.
 - [ ] 6. **`diff-table-compute`.** Port the worker side of the prototype's engine: the source contract, upsert, the bounded feed, the compiler with the lookup join, the node host, the control dataflow, faults, and measures. Exports send their rows to view servers, not to the coordinator. Each cluster sets its tick interval.
