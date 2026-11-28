@@ -5,9 +5,10 @@
 .DS_Store
 /book/build/
 
-# Private to each developer: personal agent skills, reference checkouts, and local agent
-# instructions. AGENTS.md (and CLAUDE.md) hold the shared project conventions.
+# Private to each developer: agent instructions, notes, skills, and reference checkouts.
+/AGENTS.md
+/CLAUDE.md
+/STATUS.md
 /.claude/skills/
 /.agents/
 /refs/
-CLAUDE.local.md

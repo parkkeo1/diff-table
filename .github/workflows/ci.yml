@@ -1,4 +1,4 @@
-# One Linux job that runs the same checks as CLAUDE.md. It stays inside the free tier of
+# One Linux job that runs the checks in the README, and more. It stays inside the free tier of
 # GitHub Actions: Linux runners cost the least, the cache shortens each run, a newer push
 # cancels an older run, and the timeout stops a run that hangs.
 name: CI
@@ -6,11 +6,11 @@ name: CI
 on:
   push:
     branches: [main]
-    # Changes to the Markdown files at the repo root (README, STATUS, CLAUDE) do not start a
+    # Changes to the Markdown files at the repo root, such as the README, do not start a
     # run. `*` does not match `/`, so the chapters of the book still start one.
-    paths-ignore: ["*.md", "LICENSE", ".claude/**", ".agents/**"]
+    paths-ignore: ["*.md", "LICENSE"]
   pull_request:
-    paths-ignore: ["*.md", "LICENSE", ".claude/**", ".agents/**"]
+    paths-ignore: ["*.md", "LICENSE"]
   workflow_dispatch:
 
 concurrency:

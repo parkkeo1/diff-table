@@ -303,7 +303,7 @@ fn type_rules_follow_polars() {
         got("date_ms"),
         ("datetime[ms]".into(), true),
         "a date is an i64 of days, so even milliseconds can overflow. Polars keeps a date \
-         as an i32, so its cast to milliseconds is never null. See STATUS.md."
+         as an i32, so its cast to milliseconds is never null."
     );
     assert_eq!(got("no_region"), ("boolean".into(), false));
     assert_eq!(got("both"), ("boolean".into(), false));
