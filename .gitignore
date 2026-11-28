@@ -1,14 +1,26 @@
 /target/
 .env
 .env.*
-.claude/settings.local.json
 .DS_Store
 /book/build/
 
-# Private to each developer: agent instructions, notes, skills, and reference checkouts.
+# AI tools: instructions, notes, skills, settings, and references stay on each developer's
+# machine.
 /AGENTS.md
 /CLAUDE.md
+/CLAUDE.local.md
+/GEMINI.md
 /STATUS.md
-/.claude/skills/
 /.agents/
+/.aider*
+/.claude/
+/.codex/
+/.continue/
+/.cursor/
+/.cursorrules
+/.gemini/
+/.mcp.json
+/.windsurf/
+/.windsurfrules
+/.github/copilot-instructions.md
 /refs/
