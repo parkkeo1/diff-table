@@ -15,8 +15,8 @@ use diff_table_link::{
 use diff_table_plan::{Plan, col, lit, source};
 
 use super::*;
-use crate::RowSenderConfig;
-use crate::source::FeedSource;
+use crate::source::{Feed, FeedSource};
+use crate::{Numbered, RowSenderConfig};
 
 const REGIONS: DictionaryId = DictionaryId::new(0);
 const WAIT: Duration = Duration::from_secs(10);
@@ -103,10 +103,14 @@ impl Rows {
     }
 }
 
-/// Waits for a report from each of the two workers that `pick` accepts.
-fn wait_for(reports: &flume::Receiver<Report>, mut pick: impl FnMut(&Report) -> bool) {
+/// Waits for `count` reports that `pick` accepts.
+fn wait_for(
+    reports: &flume::Receiver<Report>,
+    count: usize,
+    mut pick: impl FnMut(&Report) -> bool,
+) {
     let mut got = 0;
-    while got < 2 {
+    while got < count {
         let report = reports.recv_timeout(WAIT).expect("the workers report");
         if pick(&report) {
             got += 1;
@@ -114,103 +118,151 @@ fn wait_for(reports: &flume::Receiver<Report>, mut pick: impl FnMut(&Report) -> 
     }
 }
 
-#[test]
-fn a_worker_group_builds_a_view_and_exports_its_rows_to_a_session() {
-    let dicts = Arc::new(Dictionaries::new());
-    let regions = dicts.get_or_insert_with(REGIONS, || Dictionary::new(REGIONS));
-    let feed_source = Arc::new(FeedSource::new("orders", schema()));
-    let feed = feed_source.feed();
-    let push = |id: i64, region: Option<&str>| {
+/// A worker group of two workers with one feed source, `orders`, as node 0.
+struct Group {
+    dicts: Arc<Dictionaries>,
+    feed: Feed,
+    rows: Option<Arc<RowSender>>,
+    commands: flume::Sender<Numbered>,
+    reports: flume::Receiver<Report>,
+    stop: Arc<StopSignal>,
+    guards: Option<timely::communication::WorkerGuards<Result<(), SourceError>>>,
+    next: u64,
+}
+
+impl Group {
+    fn start() -> Self {
+        let dicts = Arc::new(Dictionaries::new());
+        dicts.get_or_insert_with(REGIONS, || Dictionary::new(REGIONS));
+        let feed_source = Arc::new(FeedSource::new("orders", schema()));
+        let feed = feed_source.feed();
+        let rows = Arc::new(
+            RowSender::spawn(
+                RowSenderConfig {
+                    generation: Generation::new(1),
+                    workers: 0..2,
+                    outbox: OutboxConfig::default(),
+                },
+                Arc::clone(&dicts),
+            )
+            .expect("the thread starts"),
+        );
+        let (commands, commands_rx) = flume::unbounded();
+        let (reports_tx, reports) = flume::unbounded();
+        let link = Mutex::new(Some(ControlLink {
+            commands: commands_rx,
+            reports: reports_tx,
+        }));
+        let stop = Arc::new(StopSignal::new());
+        let (worker_stop, worker_rows, worker_dicts) =
+            (Arc::clone(&stop), Arc::clone(&rows), Arc::clone(&dicts));
+        let guards = timely::execute(timely::Config::process(2), move |worker| {
+            let link = (worker.index() == 0).then(|| {
+                link.lock()
+                    .expect("no worker panics while it holds the lock")
+                    .take()
+                    .expect("only worker 0 takes the link")
+            });
+            let mut host = NodeHost::new(worker, link, Arc::clone(&worker_dicts), &worker_rows);
+            host.add_source(worker, NodeId::new(0), &*feed_source);
+            host.run(worker, &worker_stop, Duration::from_millis(2))
+        })
+        .expect("the workers start");
+        Self {
+            dicts,
+            feed,
+            rows: Some(rows),
+            commands,
+            reports,
+            stop,
+            guards: Some(guards),
+            next: 0,
+        }
+    }
+
+    /// Pushes the order `id` in `region`, or deletes it.
+    fn push(&self, id: i64, region: Option<&str>) {
         let key = id.to_be_bytes();
         match region {
             Some(region) => {
+                let regions = self.dicts.get(REGIONS).expect("the group adds it");
                 let mut w = RowWriter::new(2);
                 w.int(id);
                 w.dict(regions.intern(region.as_bytes()).expect("local"));
-                feed.push(&key, Some(w.finish()));
+                self.feed.push(&key, Some(w.finish()));
             }
-            None => feed.push(&key, None),
+            None => self.feed.push(&key, None),
         }
-    };
-    let rows = Arc::new(
-        RowSender::spawn(
-            RowSenderConfig {
-                generation: Generation::new(1),
-                workers: 0..2,
-                outbox: OutboxConfig::default(),
-            },
-            Arc::clone(&dicts),
-        )
-        .expect("the thread starts"),
-    );
-    let (commands_tx, commands) = flume::unbounded();
-    let (reports, reports_rx) = flume::unbounded();
-    let link = Mutex::new(Some(ControlLink { commands, reports }));
-    let stop = Arc::new(StopSignal::new());
+    }
 
-    let worker_stop = Arc::clone(&stop);
-    let worker_rows = Arc::clone(&rows);
-    let worker_dicts = Arc::clone(&dicts);
-    let worker_source = Arc::clone(&feed_source);
-    let guards = timely::execute(timely::Config::process(2), move |worker| {
-        let link = (worker.index() == 0).then(|| {
-            link.lock()
-                .expect("no worker panics while it holds the lock")
-                .take()
-                .expect("only worker 0 takes the link")
+    fn command(&mut self, command: Command) {
+        self.commands
+            .send((self.next, command))
+            .expect("worker 0 runs");
+        self.next += 1;
+    }
+
+    /// Builds the view node `node` from `root`, over the orders.
+    fn build(&mut self, node: NodeId, root: diff_table_plan::Table) {
+        self.command(Command::Build {
+            node,
+            plan: Arc::new(Plan::new("v", root)),
+            inputs: vec![("orders".into(), NodeId::new(0))],
         });
-        let mut host = NodeHost::new(worker, link, Arc::clone(&worker_dicts), &worker_rows);
-        host.add_source(worker, NodeId::new(0), &*worker_source);
-        host.run(worker, &worker_stop, Duration::from_millis(2))
-    })
-    .expect("the workers start");
+        wait_for(
+            &self.reports,
+            2,
+            |r| matches!(r, Report::NodeBuilt { node: n, result, .. } if *n == node && result.is_ok()),
+        );
+    }
 
+    fn stop(mut self) {
+        self.stop.stop();
+        let guards = self.guards.take().expect("the group runs");
+        for result in guards.join() {
+            result.expect("no worker panics").expect("no source fails");
+        }
+        let rows = self.rows.take().expect("the group runs");
+        Arc::try_unwrap(rows).expect("the workers are gone").join();
+    }
+}
+
+/// Stops the workers if a test fails before it stops them.
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.stop.stop();
+    }
+}
+
+#[test]
+fn a_worker_group_builds_a_view_and_exports_its_rows_to_a_session() {
+    let mut group = Group::start();
     let (view_server, worker_group) = channel::bounded::<RowHello, RowMessage>(8);
     let session = SessionId::new(1);
-    rows.attach(
+    group.rows.as_ref().expect("the group runs").attach(
         RowHello {
             session,
             generation: Generation::new(1),
         },
         worker_group,
     );
-    push(1, Some("east"));
-    push(2, Some("west"));
-    push(3, Some("west"));
-
-    let plan = Plan::new(
-        "v",
+    group.push(1, Some("east"));
+    group.push(2, Some("west"));
+    group.push(3, Some("west"));
+    let node = NodeId::new(1);
+    group.build(
+        node,
         source("orders")
             .filter(col("id").gt(lit(1)))
             .select([col("id"), col("region")]),
     );
-    let node = NodeId::new(1);
-    commands_tx
-        .send((
-            0,
-            Command::Build {
-                node,
-                plan: Arc::new(plan),
-                inputs: vec![("orders".into(), NodeId::new(0))],
-            },
-        ))
-        .expect("worker 0 runs");
-    wait_for(
-        &reports_rx,
-        |r| matches!(r, Report::NodeBuilt { node: n, result, .. } if *n == node && result.is_ok()),
-    );
-    commands_tx
-        .send((
-            1,
-            Command::Export {
-                export: ExportId::new(1),
-                node,
-                session,
-                scope: ExportScope::All,
-            },
-        ))
-        .expect("worker 0 runs");
-    wait_for(&reports_rx, |r| match r {
+    group.command(Command::Export {
+        export: ExportId::new(1),
+        node,
+        session,
+        scope: ExportScope::All,
+    });
+    wait_for(&group.reports, 2, |r| match r {
         Report::ExportBuilt { result, .. } => {
             assert_eq!(result, &Ok(()));
             true
@@ -222,16 +274,39 @@ fn a_worker_group_builds_a_view_and_exports_its_rows_to_a_session() {
     copy.read_until(&view_server, &[(2, "west"), (3, "west")]);
 
     // The changes of later ticks come, with the strings of new IDs first.
-    push(2, None);
-    push(4, Some("north"));
+    group.push(2, None);
+    group.push(4, Some("north"));
     copy.read_until(&view_server, &[(3, "west"), (4, "north")]);
 
-    commands_tx
-        .send((2, Command::Drop(Dataflow::Export(ExportId::new(1)))))
-        .expect("worker 0 runs");
-    stop.stop();
-    for result in guards.join() {
-        result.expect("no worker panics").expect("no source fails");
-    }
-    Arc::try_unwrap(rows).expect("the workers are gone").join();
+    group.command(Command::Drop(Dataflow::Export(ExportId::new(1))));
+    group.stop();
+}
+
+#[test]
+fn a_view_that_panics_on_a_row_fails_alone() {
+    let mut group = Group::start();
+    let (filter, select, same) = (NodeId::new(1), NodeId::new(2), NodeId::new(3));
+    group.build(filter, source("orders").filter(col("id").gt(lit(1))));
+    group.build(select, source("orders").select([col("region")]));
+    // This view shares the arrangement of the source, and it reads no row.
+    group.build(same, source("orders"));
+    // A source kind with a bug sends a row that does not match its schema.
+    group.feed.push(&9_i64.to_be_bytes(), Some(&[0xff, 0xff]));
+    let mut failed = Vec::new();
+    wait_for(&group.reports, 2, |r| match r {
+        Report::Failed { node, reason, .. } => {
+            assert!(!reason.is_empty());
+            failed.push(*node);
+            true
+        }
+        _ => false,
+    });
+    failed.sort();
+    assert_eq!(failed, [filter, select]);
+    // The workers go on with their ticks, and no other view fails.
+    wait_for(&group.reports, 4, |r| {
+        assert!(!matches!(r, Report::Failed { node, .. } if *node == same));
+        matches!(r, Report::Done { .. })
+    });
+    group.stop();
 }
