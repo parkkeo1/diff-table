@@ -7,19 +7,23 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 use diff_table_data::{DataType, Dictionaries, Encoding, Field, Layout, RowWriter, Schema};
+use diff_table_plan::BindingId;
 use diff_table_plan::{
     AggFn, BinaryOp, Catalog, Checker, ErrorKind, Expr, ExprContext, Literal, Plan, PlanError,
     Table, TableType,
 };
+use differential_dataflow::collection::VecCollection;
 use differential_dataflow::operators::arrange::arrangement::Arranged;
 
 use super::agg::{AggPlan, Contributor, Finisher, Slot, aggregate};
+use super::cross::{Bindings, Guarded, RowLogic, cross};
 use super::dicts::{DictCache, DictSlot, PlanDicts};
 use super::eval::{CExpr, Input, Read, V, Write, read_of, write, write_of};
 use crate::fault::Fault;
-use crate::trace::{Row, RowTrace, Rows};
+use crate::trace::{Diff, Row, RowTrace, Rows, Time, arrange_rows};
 
 /// A node that a plan can read: its arrangement of rows and its schema.
 pub(crate) struct InputNode<'s> {
@@ -123,8 +127,9 @@ fn plan_err(at: &str, kind: ErrorKind) -> CompileError {
     })
 }
 
-/// Checks and compiles `view`, which reads the nodes `inputs`. The dictionaries of the
-/// columns are in `dicts`. The row logic of the view runs inside `fault`.
+/// Checks and compiles `view`, which reads the nodes `inputs`. A view that reads parameters
+/// needs its `bindings`. The dictionaries of the columns are in `dicts`. The row logic of the
+/// view runs inside `fault`.
 ///
 /// # Errors
 ///
@@ -133,6 +138,7 @@ fn plan_err(at: &str, kind: ErrorKind) -> CompileError {
 pub(crate) fn compile<'s>(
     view: &Plan,
     inputs: &HashMap<String, InputNode<'s>>,
+    bindings: Option<&Bindings<'s>>,
     dicts: &Dictionaries,
     fault: &Fault,
 ) -> Result<Compiled<'s>, CompileError> {
@@ -150,6 +156,8 @@ pub(crate) fn compile<'s>(
         plan_dicts: PlanDicts::default(),
         fault: fault.clone(),
         slots: None,
+        bindings: bindings.cloned(),
+        param_types: view.params.iter().map(|p| p.dtype.clone()).collect(),
     };
     let node = c.node(&view.root)?;
     c.finish(node)
@@ -198,7 +206,7 @@ struct Program {
 impl Program {
     /// Runs the program on `row`. Returns the output row, or `None` if the row does not pass
     /// the filters.
-    fn apply(&mut self, row: &[u8], params: &[V<'_>]) -> Option<Row> {
+    fn run(&mut self, row: &[u8], params: &[V<'_>]) -> Option<Row> {
         let Program {
             layout,
             cols,
@@ -230,6 +238,29 @@ impl Program {
     }
 }
 
+impl RowLogic for Program {
+    type Out = (Vec<u8>, Row);
+
+    fn apply(
+        &mut self,
+        prefix: Option<BindingId>,
+        key: &[u8],
+        row: &[u8],
+        params: &[V<'static>],
+    ) -> Option<Self::Out> {
+        let out = self.run(row, params)?;
+        let key = match prefix {
+            Some(id) => [&id.get().to_be_bytes()[..], key].concat(),
+            None => key.to_vec(),
+        };
+        Some((key, out))
+    }
+
+    fn apply_owned(&mut self, key: Vec<u8>, row: &[u8]) -> Option<Self::Out> {
+        Some((key, self.run(row, &[])?))
+    }
+}
+
 struct Compiler<'a, 's> {
     checker: Checker<'a>,
     inputs: &'a HashMap<String, InputNode<'s>>,
@@ -238,6 +269,9 @@ struct Compiler<'a, 's> {
     fault: Fault,
     /// The slots of the `agg()` expression that compiles now, if any.
     slots: Option<Vec<Slot>>,
+    bindings: Option<Bindings<'s>>,
+    /// The types of the parameters of the view, in order.
+    param_types: Rc<[DataType]>,
 }
 
 impl<'s> Compiler<'_, 's> {
@@ -295,35 +329,59 @@ impl<'s> Compiler<'_, 's> {
 
     /// Runs the pending row operations of `node`, and returns its rows.
     fn finish(&mut self, node: Node<'s>) -> Result<Compiled<'s>, CompileError> {
+        let crossing = node
+            .filters
+            .iter()
+            .chain(&node.outputs)
+            .any(CExpr::uses_params);
         let output = match node.base {
             Base::Arranged(ref a) if node.identity => Output::Arranged(a.clone()),
             Base::Rows(ref r) if node.identity => Output::Rows(r.clone()),
             _ => {
-                let mut program = self.program(&node)?;
-                let fault = self.fault.clone();
-                let rows = match node.base {
-                    Base::Arranged(a) => a.flat_map_ref(move |key: &[u8], row: &Row| {
-                        fault
-                            .run(|| program.apply(row, &[]))
-                            .flatten()
-                            .map(|out| (key.to_vec(), out))
-                    }),
-                    Base::Rows(r) => r.flat_map(move |(key, row)| {
-                        fault
-                            .run(|| program.apply(&row, &[]))
-                            .flatten()
-                            .map(|out| (key, out))
-                    }),
-                };
-                Output::Rows(rows)
+                let program = self.program(&node)?;
+                Output::Rows(self.map_rows(node.base, node.bound, crossing, program))
             }
         };
         Ok(Compiled {
             output,
-            bound: node.bound,
+            bound: node.bound || crossing,
             ty: node.ty,
             encodings: node.encodings,
         })
+    }
+
+    /// Runs `logic` on each row of `base`, inside the fault of the view. If `crossing`, it runs
+    /// once for each pair of a row and a binding (see [`cross`]). If `bound`, the keys of
+    /// `base` start with a binding ID.
+    fn map_rows<L: RowLogic>(
+        &self,
+        base: Base<'s>,
+        bound: bool,
+        crossing: bool,
+        logic: L,
+    ) -> VecCollection<'s, Time, L::Out, Diff> {
+        let mut logic = Guarded {
+            logic,
+            fault: self.fault.clone(),
+        };
+        if crossing {
+            let bindings = self
+                .bindings
+                .as_ref()
+                .expect("a plan with parameters compiles only with bindings");
+            let arranged = match base {
+                Base::Arranged(a) => a,
+                Base::Rows(r) => arrange_rows(r, "CrossRows"),
+            };
+            let types = Rc::clone(&self.param_types);
+            return cross(arranged, bindings, types, bound, logic, self.fault.clone());
+        }
+        match base {
+            Base::Arranged(a) => {
+                a.flat_map_ref(move |key: &[u8], row: &Row| logic.apply(None, key, row, &[]))
+            }
+            Base::Rows(r) => r.flat_map(move |(key, row)| logic.apply_owned(key, &row)),
+        }
     }
 
     /// Returns the column expressions of a node whose outputs are its base row.
@@ -490,16 +548,25 @@ impl<'s> Compiler<'_, 's> {
             encodings.push(encoding);
         }
         let plan = AggPlan::new(self.slots.take().expect("set above"));
+        if post.iter().any(|(e, _)| e.uses_params()) {
+            return Err(not_yet(
+                "group_by.aggs",
+                "a parameter in agg() outside an aggregation",
+            ));
+        }
 
         // Make the caches after all the dictionaries of the node have their slots.
-        let reads = n
+        let reads: Vec<&CExpr> = n
             .filters
             .iter()
             .chain(key_exprs.iter().map(|(e, _)| e))
-            .chain(plan.inputs());
-        let mut contributor = Contributor {
+            .chain(plan.inputs())
+            .collect();
+        let crossing = reads.iter().any(|e| e.uses_params());
+        let bound = n.bound || crossing;
+        let contributor = Contributor {
             layout: Layout::new(n.base_encodings.clone()),
-            cols: CExpr::cols_of(reads),
+            cols: CExpr::cols_of(reads.iter().copied()),
             filters: n.filters.clone(),
             keys: key_exprs,
             plan: plan.clone(),
@@ -507,6 +574,7 @@ impl<'s> Compiler<'_, 's> {
             spans: Vec::new(),
             key_writer: RowWriter::new(keys.len()),
             scratch: RowWriter::new(1),
+            bound: n.bound,
         };
         let finisher = Finisher {
             key_layout: Layout::new(encodings[..keys.len()].to_vec()),
@@ -515,16 +583,9 @@ impl<'s> Compiler<'_, 's> {
             cache: self.plan_dicts.cache(),
             writer: RowWriter::new(encodings.len()),
             spans: Vec::new(),
+            bound,
         };
-        let fault = self.fault.clone();
-        let contributions = match n.base {
-            Base::Arranged(a) => a.flat_map_ref(move |key: &[u8], row: &Row| {
-                fault.run(|| contributor.apply(key, row)).flatten()
-            }),
-            Base::Rows(r) => {
-                r.flat_map(move |(key, row)| fault.run(|| contributor.apply(&key, &row)).flatten())
-            }
-        };
+        let contributions = self.map_rows(n.base, n.bound, crossing, contributor);
         let rows = aggregate(contributions, plan, finisher, self.fault.clone());
         let outputs = self.columns(&ty.fields, &encodings)?;
         Ok(Node {
@@ -535,7 +596,7 @@ impl<'s> Compiler<'_, 's> {
             encodings,
             filters: Vec::new(),
             identity: true,
-            bound: n.bound,
+            bound,
         })
     }
 
@@ -588,7 +649,16 @@ impl<'s> Compiler<'_, 's> {
                 n.outputs[i].clone()
             }
             Expr::Lit(l) => CExpr::Lit(lit(l)),
-            Expr::Param(_) => return Err(not_yet(at, "a parameter")),
+            Expr::Param(name) => {
+                if self.bindings.is_none() {
+                    return Err(not_yet(at, "a parameter in a plan with no bindings"));
+                }
+                let i = self
+                    .checker
+                    .param_index(name)
+                    .ok_or_else(|| plan_err(at, ErrorKind::UnknownParam(name.clone())))?;
+                CExpr::Param(i)
+            }
             Expr::Len => {
                 let slots = self.slots.as_mut().ok_or_else(|| outside_agg(at))?;
                 slots.push(Slot::Len);

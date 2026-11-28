@@ -7,14 +7,17 @@ use diff_table_data::{
     Column, DataType, Dictionaries, Dictionary, DictionaryId, Field, Layout, RowWriter, Schema,
     Value,
 };
-use diff_table_plan::{Plan, Table, col, len, lit, source, when};
+use diff_table_plan::{
+    BindingId, BindingValues, Literal, ParamDef, Plan, Table, col, len, lit, param, source, when,
+};
+use differential_dataflow::input::Input;
 use timely::dataflow::ProbeHandle;
 use timely::dataflow::operators::Probe;
 
 use super::*;
 use crate::fault::Fault;
 use crate::source::{FeedSource, Records, SourceFactory};
-use crate::trace::{Time, arrange_rows, contents};
+use crate::trace::{Diff, Time, arrange_rows, contents};
 
 const REGIONS: DictionaryId = DictionaryId::new(0);
 
@@ -99,6 +102,32 @@ type Tick<'a> = (&'a [Order], &'a [i64]);
 /// Runs `plan` over a feed with one tick for each entry of `ticks`, and returns the output rows
 /// after the last tick as text, in order.
 fn run_ticks(plan: &Plan, ticks: &[Tick<'_>]) -> Result<Vec<Vec<String>>, CompileError> {
+    run_bound(plan, ticks, &[])
+}
+
+/// A change to the bindings: the ID of a binding, its values, and +1 to add it or -1 to remove
+/// it.
+type Bind<'a> = (u64, &'a [Literal], Diff);
+
+/// Runs `plan` as [`run_ticks`] does, with the changes `binds[i]` to the bindings at tick `i`.
+/// The output rows of a bound plan start with the binding ID, as `b{id}`.
+fn run_bound(
+    plan: &Plan,
+    ticks: &[Tick<'_>],
+    binds: &[&[Bind<'_>]],
+) -> Result<Vec<Vec<String>>, CompileError> {
+    let binds: Vec<Vec<(BindingId, BindingValues, Diff)>> = binds
+        .iter()
+        .map(|tick| {
+            tick.iter()
+                .map(|(id, values, diff)| {
+                    let values = BindingValues::encode(&plan.params, values.to_vec())
+                        .expect("the test gives values of the right types");
+                    (BindingId::new(*id), values, *diff)
+                })
+                .collect()
+        })
+        .collect();
     let plan = plan.clone();
     let ticks: Vec<(Vec<Order>, Vec<i64>)> = ticks
         .iter()
@@ -119,41 +148,56 @@ fn run_ticks(plan: &Plan, ticks: &[Tick<'_>]) -> Result<Vec<Vec<String>>, Compil
                     schema: schema(),
                 },
             )]);
-            let compiled = compile(&plan, &inputs, &dicts, &Fault::default())?;
+            let (bind_input, bindings) = scope.new_collection();
+            let compiled = compile(&plan, &inputs, Some(&bindings), &dicts, &Fault::default())?;
+            let bound = compiled.bound;
             let schema = compiled.schema();
             let arranged = match compiled.output {
                 Output::Arranged(a) => a,
                 Output::Rows(r) => arrange_rows(r, "Output"),
             };
             arranged.stream.probe_with(&probe);
-            Ok::<_, CompileError>((part.source, arranged.trace, schema))
+            Ok::<_, CompileError>((part.source, arranged.trace, schema, bind_input, bound))
         });
-        let (mut part, mut trace, schema) = built?;
-        for (time, (orders, deletes)) in (0..).zip(&ticks) {
+        let (mut part, mut trace, schema, mut bind_input, bound) = built?;
+        for (tick, (orders, deletes)) in ticks.iter().enumerate() {
+            let time = Time::try_from(tick).expect("a test has few ticks");
             feed.append(&mut records(&dicts, orders, deletes));
+            for (id, values, diff) in binds.get(tick).into_iter().flatten() {
+                bind_input.update((*id, values.clone()), *diff);
+            }
+            bind_input.advance_to(time + 1);
+            bind_input.flush();
             part.poll().expect("a feed does not fail");
             part.commit(time);
             worker.step_while(|| probe.less_than(&(time + 1)));
         }
         let layout = Layout::new(schema.encodings());
-        let mut rows: Vec<Vec<String>> = contents(&mut trace)
-            .into_iter()
-            .map(|(_, row, count)| {
-                assert_eq!(count, 1, "each key has one row");
-                layout
-                    .decode(&row)
-                    .into_iter()
-                    .zip(schema.columns())
-                    .map(|(v, c)| {
-                        let dict = match &c.encoding {
-                            diff_table_data::Encoding::Dict(id) => Some(*id),
-                            _ => None,
-                        };
-                        show(v, &c.field.dtype, &dicts, dict)
-                    })
-                    .collect()
-            })
-            .collect();
+        let mut rows: Vec<Vec<String>> =
+            contents(&mut trace)
+                .into_iter()
+                .map(|(key, row, count)| {
+                    assert_eq!(count, 1, "each key has one row");
+                    let binding = bound.then(|| {
+                        let id = key
+                            .first_chunk::<8>()
+                            .expect("a bound key has a binding ID");
+                        format!("b{}", u64::from_be_bytes(*id))
+                    });
+                    binding
+                        .into_iter()
+                        .chain(layout.decode(&row).into_iter().zip(schema.columns()).map(
+                            |(v, c)| {
+                                let dict = match &c.encoding {
+                                    diff_table_data::Encoding::Dict(id) => Some(*id),
+                                    _ => None,
+                                };
+                                show(v, &c.field.dtype, &dicts, dict)
+                            },
+                        ))
+                        .collect()
+                })
+                .collect();
         part.close();
         rows.sort();
         Ok(rows)
@@ -315,6 +359,120 @@ fn agg_expressions_combine_slots_and_keys_keep_their_dictionary() {
         rows(&[
             &["east", "buy", "10", "east"],
             &["east", "sell", "0", "east"]
+        ])
+    );
+}
+
+fn min_price() -> Plan {
+    let view = source("orders")
+        .filter(col("price").gt(param("min")))
+        .select([col("id"), col("price")]);
+    Plan::new("v", view).with_param(ParamDef::new("min", DataType::Float64, 0.0))
+}
+
+#[test]
+fn a_parameter_gives_rows_for_each_binding() {
+    let five: &[Literal] = &[Literal::Int(5)];
+    let twenty: &[Literal] = &[Literal::Float(20.0)];
+    let got = run_bound(
+        &min_price(),
+        &[(ORDERS, &[])],
+        &[&[(1, five, 1), (2, twenty, 1)]],
+    )
+    .expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[
+            &["b1", "1", "10"],
+            &["b1", "2", "25.5"],
+            &["b1", "4", "7"],
+            &["b2", "2", "25.5"],
+        ])
+    );
+}
+
+#[test]
+fn rows_and_bindings_change_in_the_same_ticks() {
+    let five: &[Literal] = &[Literal::Int(5)];
+    let twenty: &[Literal] = &[Literal::Float(20.0)];
+    let ticks: &[Tick<'_>] = &[
+        // No binding yet, so no output.
+        (ORDERS, &[]),
+        // Binding 1 reads the rows of tick 1, which include the new price of order 3.
+        (&[(3, Some(30.0), Some("east"), "sell", true)], &[]),
+        // Order 1 goes up, binding 2 comes, and order 4 goes.
+        (&[(1, Some(21.0), Some("east"), "buy", true)], &[4]),
+        // Binding 1 goes.
+        (&[], &[]),
+    ];
+    let binds: &[&[Bind<'_>]] = &[&[], &[(1, five, 1)], &[(2, twenty, 1)], &[(1, five, -1)]];
+    let got = run_bound(&min_price(), &ticks[..3], binds).expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[
+            &["b1", "1", "21"],
+            &["b1", "2", "25.5"],
+            &["b1", "3", "30"],
+            &["b2", "1", "21"],
+            &["b2", "2", "25.5"],
+            &["b2", "3", "30"],
+        ])
+    );
+    let got = run_bound(&min_price(), ticks, binds).expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[&["b2", "1", "21"], &["b2", "2", "25.5"], &["b2", "3", "30"]])
+    );
+}
+
+#[test]
+fn a_group_by_after_a_parameter_groups_each_binding_alone() {
+    let side: &[Literal] = &[Literal::String("sell".into())];
+    let buy: &[Literal] = &[Literal::String("buy".into())];
+    let view = source("orders")
+        .filter(col("side").eq(param("side")))
+        .group_by([col("region")])
+        .agg([len().alias("n")])
+        .filter(col("n").gt(lit(0)));
+    let plan = Plan::new("v", view).with_param(ParamDef::new(
+        "side",
+        DataType::Enum(vec!["buy".into(), "sell".into()]),
+        "buy",
+    ));
+    let got =
+        run_bound(&plan, &[(ORDERS, &[])], &[&[(7, side, 1), (8, buy, 1)]]).expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[
+            &["b7", "east", "1"],
+            &["b7", "west", "1"],
+            &["b8", "east", "1"],
+            &["b8", "null", "1"],
+        ])
+    );
+}
+
+#[test]
+fn a_parameter_after_a_group_by_meets_only_the_binding_of_each_row() {
+    let view = source("orders")
+        .filter(col("price").gt_eq(param("min")))
+        .group_by([col("side")])
+        .agg([len().alias("n")])
+        .filter(col("n").gt_eq(param("at_least")));
+    let plan = Plan::new("v", view)
+        .with_param(ParamDef::new("min", DataType::Float64, 0.0))
+        .with_param(ParamDef::new("at_least", DataType::Int64, 1));
+    let all: &[Literal] = &[Literal::Int(0), Literal::Int(2)];
+    let some: &[Literal] = &[Literal::Int(8), Literal::Int(1)];
+    let got =
+        run_bound(&plan, &[(ORDERS, &[])], &[&[(1, all, 1), (2, some, 1)]]).expect("compiles");
+    // Binding 1: buy has orders 1 and 4, sell has order 2 only. Binding 2: orders 1 and 2.
+    assert_eq!(
+        got,
+        rows(&[
+            &["b1", "buy", "2"],
+            &["b2", "buy", "1"],
+            &["b2", "sell", "1"]
         ])
     );
 }

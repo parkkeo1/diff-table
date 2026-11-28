@@ -5,6 +5,7 @@
 
 mod agg;
 mod compile;
+mod cross;
 mod dicts;
 mod eval;
 #[cfg(test)]
@@ -13,3 +14,4 @@ mod tests;
 pub use compile::CompileError;
 #[allow(unused_imports)]
 pub(crate) use compile::{Compiled, InputNode, Output, compile};
+pub use cross::Bindings;

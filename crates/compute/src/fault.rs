@@ -38,6 +38,14 @@ impl Fault {
         }
     }
 
+    /// Marks the view as failed for `reason`, unless it failed already.
+    pub(crate) fn fail(&self, reason: String) {
+        let mut fault = self.0.borrow_mut();
+        if fault.is_none() {
+            *fault = Some(reason);
+        }
+    }
+
     /// Returns why the view failed, if it did.
     // The node host reads it when it reports faults.
     #[allow(dead_code)]

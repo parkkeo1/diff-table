@@ -28,13 +28,14 @@ use std::collections::BTreeMap;
 use std::hash::Hasher;
 
 use diff_table_data::{Encoding, Layout, RowWriter};
-use diff_table_plan::AggFn;
+use diff_table_plan::{AggFn, BindingId};
 use differential_dataflow::AsCollection;
 use differential_dataflow::collection::VecCollection;
 use rustc_hash::{FxHashMap, FxHasher};
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::{Capability, Operator};
 
+use super::cross::RowLogic;
 use super::dicts::DictCache;
 use super::eval::{CExpr, Input, Read, V, Write, read_col, write};
 use crate::fault::Fault;
@@ -265,12 +266,23 @@ pub(crate) struct Contributor {
     pub(crate) spans: Vec<Option<(usize, usize)>>,
     pub(crate) key_writer: RowWriter,
     pub(crate) scratch: RowWriter,
+    /// True if the keys of the input start with a binding ID.
+    pub(crate) bound: bool,
 }
 
-impl Contributor {
-    /// Returns the key of the group of `row`, and its contribution, or `None` if the row does
-    /// not pass the filters.
-    pub(crate) fn apply(&mut self, row_key: &[u8], row: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+impl RowLogic for Contributor {
+    /// The key of the group of the row, and its contribution.
+    type Out = (Vec<u8>, Vec<u8>);
+
+    /// Returns `None` if the row does not pass the filters. The key of a group starts with the
+    /// binding ID of the row, if it has one.
+    fn apply(
+        &mut self,
+        prefix: Option<BindingId>,
+        key: &[u8],
+        row: &[u8],
+        params: &[V<'static>],
+    ) -> Option<Self::Out> {
         let Contributor {
             layout,
             cols,
@@ -281,13 +293,14 @@ impl Contributor {
             spans,
             key_writer,
             scratch,
+            bound,
         } = self;
         layout.spans_of(row, cols, spans);
         let input = Input {
             row,
             spans,
             slots: &[],
-            params: &[],
+            params,
         };
         if !filters
             .iter()
@@ -300,9 +313,17 @@ impl Contributor {
             let v = e.eval(input, cache);
             write(key_writer, &v, w, cache);
         }
+        let encoded = key_writer.finish();
+        let mut group = Vec::with_capacity(8 + encoded.len());
+        match prefix {
+            Some(id) => group.extend_from_slice(&id.get().to_be_bytes()),
+            None if *bound => group.extend_from_slice(&key[..8]),
+            None => {}
+        }
+        group.extend_from_slice(encoded);
         let mut contribution = Vec::with_capacity(8 * plan.ints.len() + 16 * plan.best.len());
-        plan.contribute(row_key, input, cache, scratch, &mut contribution);
-        Some((key_writer.finish().to_vec(), contribution))
+        plan.contribute(key, input, cache, scratch, &mut contribution);
+        Some((group, contribution))
     }
 }
 
@@ -318,6 +339,8 @@ pub(crate) struct Finisher {
     pub(crate) cache: DictCache,
     pub(crate) writer: RowWriter,
     pub(crate) spans: Vec<Option<(usize, usize)>>,
+    /// True if each group key starts with a binding ID.
+    pub(crate) bound: bool,
 }
 
 impl Finisher {
@@ -329,7 +352,9 @@ impl Finisher {
             cache,
             writer,
             spans,
+            bound,
         } = self;
+        let group = if *bound { &group[8..] } else { group };
         key_layout.spans(group, *keys, spans);
         writer.clear();
         for s in spans.iter() {
