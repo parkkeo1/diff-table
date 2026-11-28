@@ -8,12 +8,11 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/parkkeo1/diff-table"
-keywords = ["dataflow", "incremental", "differential", "streaming", "views"]
-categories = ["database-implementations", "concurrency"]
+keywords = ["dataflow", "differential", "incremental", "ivm", "streaming"]
 
 [workspace.dependencies]
 # The library. The apps, the book, and the tools depend on it by path.
-diff-table = { path = "crates/diff-table", version = "0.1.0" }
+diff-table = { path = "crates/diff-table", version = "0.1.1" }
 
 # Third-party crates: every version is set here once, to the version that we build and
 # test with.

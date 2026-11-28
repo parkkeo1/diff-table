@@ -1,6 +1,6 @@
 [package]
 name = "diff-table"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -8,7 +8,6 @@ repository.workspace = true
 homepage = "https://parkkeo1.github.io/diff-table/"
 documentation = "https://docs.rs/diff-table"
 keywords.workspace = true
-categories.workspace = true
 description = "Live, ticking tables as incremental views, built on timely and differential dataflow in Rust."
 readme = "../../README.md"
 
