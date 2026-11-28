@@ -21,6 +21,7 @@ async fn every_view_of_the_dashboard_gets_rows() {
     let config = LocalConfig {
         workers: 2,
         tick: Duration::from_millis(50),
+        ..LocalConfig::default()
     };
     let cluster = LocalCluster::start(config, base).expect("the cluster starts");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

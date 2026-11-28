@@ -6,8 +6,9 @@
 //! - [`CoordinatorServer`] runs the coordinator. It listens for the cluster links of worker
 //!   groups and the control links of view servers on one address.
 //! - [`WorkerGroup`] runs the timely workers of one worker group. It connects to the
-//!   coordinator, listens for the row links of view servers, and listens for the timely
-//!   connections of the other worker groups.
+//!   coordinator, and it listens for the row links of view servers. It also opens timely
+//!   connections with the other worker groups. It connects to the groups before it, and it
+//!   accepts the groups after it.
 //! - [`ViewServer`] runs a view server. It connects to the coordinator, and to each worker
 //!   group that the coordinator names.
 //!
@@ -23,6 +24,7 @@ use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use diff_table_compute::base::BaseNodes;
 use diff_table_coordinator::{Coordinator, CoordinatorConfig};
@@ -86,7 +88,7 @@ impl CoordinatorServer {
     }
 
     /// Stops accepting links, and waits until the coordinator stops. The coordinator stops
-    /// when every worker group and view server has closed its link, so stop them first.
+    /// when every worker group and view server closes its link, so stop them first.
     ///
     /// # Panics
     ///
@@ -99,7 +101,8 @@ impl CoordinatorServer {
     }
 
     fn close(&mut self) {
-        // The listener drops first, so no handshake thread holds a sender after this.
+        // The listener drops first, so it starts no new handshakes. A handshake that runs
+        // still holds a sender until it ends, for at most the handshake timeout.
         self.listener = None;
         self.accept = None;
     }
@@ -130,6 +133,9 @@ fn accept_coordinator(
     let _ = links.send(link);
     Ok(())
 }
+
+/// The time that a view server can take to send the first message of a row link.
+const ROW_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The settings of a [`WorkerGroup`].
 #[derive(Debug)]
@@ -168,7 +174,10 @@ impl WorkerGroup {
     ///
     /// # Errors
     ///
-    /// Returns an error if the cluster link does not open, or if a thread does not start.
+    /// Returns an error if the config has no workers, if the cluster link does not open, or if
+    /// a thread or a listener does not start. The coordinator can still refuse the worker
+    /// group after it starts, for example for a wrong number of workers. Then the group stops,
+    /// and [`WorkerGroup::wait`] returns [`GroupError::Disconnected`].
     pub fn start(config: WorkerGroupConfig, base: BaseNodes) -> Result<Self, StartError> {
         let cluster = tcp::connect(&config.coordinator, LinkKind::Cluster, &config.build, None)?;
         let (group, thread) = group::spawn(
@@ -193,6 +202,7 @@ impl WorkerGroup {
             Ok(listener) => listener,
             Err(e) => {
                 group.stop();
+                let _ = thread.join();
                 return Err(e.into());
             }
         };
@@ -208,6 +218,13 @@ impl WorkerGroup {
     #[must_use]
     pub fn dictionaries(&self) -> &Arc<Dictionaries> {
         self.group.dictionaries()
+    }
+
+    /// Returns a handle that stops the worker group from another thread, for example while one
+    /// thread waits in [`WorkerGroup::wait`].
+    #[must_use]
+    pub fn stopper(&self) -> GroupStopper {
+        GroupStopper(self.group.clone())
     }
 
     /// Stops the worker group and waits for it.
@@ -249,6 +266,17 @@ impl WorkerGroup {
     }
 }
 
+/// Stops a [`WorkerGroup`] from another thread. See [`WorkerGroup::stopper`].
+#[derive(Debug, Clone)]
+pub struct GroupStopper(GroupHandle);
+
+impl GroupStopper {
+    /// Stops the worker group. [`WorkerGroup::wait`] then returns when its workers stop.
+    pub fn stop(&self) {
+        self.0.stop();
+    }
+}
+
 /// Stops a worker group that was not stopped. Its threads stop on their own.
 impl Drop for WorkerGroup {
     fn drop(&mut self) {
@@ -266,7 +294,7 @@ fn accept_rows(stream: TcpStream, build: &str, group: &GroupHandle) -> Result<()
     }
     let link = accepted.into_link(Some(ROW_LINK_CAPACITY))?;
     // The first message of a view server names its session.
-    let Ok(hello) = link.recv() else {
+    let Ok(hello) = link.receiver().recv_timeout(ROW_HELLO_TIMEOUT) else {
         return Ok(());
     };
     // A stopped group drops the link, and the view server sees it close.

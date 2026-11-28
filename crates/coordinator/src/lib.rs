@@ -337,13 +337,12 @@ impl Coordinator {
         self.done.iter().copied().min().unwrap_or(0)
     }
 
-    /// Returns the measures of each view node, in the order of the nodes.
+    /// Returns the measures of each node, base nodes included, in the order of the nodes.
     #[must_use]
     pub fn measures(&self) -> Vec<NodeMeasure> {
         let mut out: Vec<NodeMeasure> = self
             .nodes
             .iter()
-            .filter(|(_, n)| n.key.is_some())
             .map(|(id, n)| NodeMeasure {
                 node: *id,
                 name: n.name.clone(),
@@ -502,7 +501,7 @@ impl Coordinator {
         self.exports.clear();
         for (i, (name, schema)) in self.config.base.iter().enumerate() {
             let id = NodeId::new(u64::try_from(i).expect("the base nodes fit in u64"));
-            let mut node = Node::new(None, Vec::new(), 0);
+            let mut node = Node::new(None, Vec::new(), self.workers);
             node.name = Some(name.clone());
             node.pinned = true;
             node.schema = Some(NodeSchema {
@@ -886,8 +885,17 @@ impl Coordinator {
                 format!("the session must define or subscribe to the node {node} before it binds"),
             );
         }
-        if n.schema.as_ref().is_some_and(|s| s.params.is_empty()) {
-            return self.error(session, format!("the node {node} has no parameters"));
+        match &n.schema {
+            None => {
+                return self.error(
+                    session,
+                    format!("the node {node} is not built yet, so it cannot bind"),
+                );
+            }
+            Some(s) if s.params.is_empty() => {
+                return self.error(session, format!("the node {node} has no parameters"));
+            }
+            Some(_) => {}
         }
         let id = cluster_binding(session, binding);
         let s = self
@@ -1099,11 +1107,15 @@ impl Coordinator {
             };
             *slot = m;
             n.busy_total += m.busy;
-            let node = id.to_string();
-            metrics::counter!("diff_table_node_busy_microseconds_total", "node" => node.clone())
+            // Only named nodes get metrics. A label for each node ID would make a new series
+            // for each view, and the series stay in the registry. `measures` has every node.
+            let Some(name) = &n.name else {
+                continue;
+            };
+            metrics::counter!("diff_table_node_busy_microseconds_total", "node" => name.clone())
                 .increment(u64::try_from(m.busy.as_micros()).unwrap_or(u64::MAX));
             #[allow(clippy::cast_precision_loss)]
-            metrics::gauge!("diff_table_node_records", "node" => node)
+            metrics::gauge!("diff_table_node_records", "node" => name.clone())
                 .set(n.measures.iter().map(|m| m.records).sum::<i64>() as f64);
         }
     }

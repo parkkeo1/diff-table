@@ -861,6 +861,7 @@ dependencies = [
  "proptest",
  "rustc-hash",
  "serde",
+ "socket2",
  "thiserror",
  "tracing",
 ]

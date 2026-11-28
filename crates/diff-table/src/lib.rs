@@ -49,5 +49,6 @@ const _: () = {
     send_sync::<GroupError>();
     send_sync::<net::CoordinatorServer>();
     send_sync::<net::WorkerGroup>();
+    send_sync::<net::GroupStopper>();
     send_sync::<net::ViewServer>();
 };

@@ -43,12 +43,18 @@ pub enum GroupError {
     /// A thread of the worker group did not start.
     #[error("a thread of the worker group did not start")]
     Spawn(#[from] io::Error),
+    /// The timely connections to the other worker groups of a generation failed.
+    #[error("the timely connections to the other worker groups failed")]
+    Mesh(#[source] io::Error),
     /// The coordinator started a generation that this worker group cannot run.
     #[error("the worker group cannot run the generation: {0}")]
     Generation(String),
     /// The coordinator closed the cluster link.
     #[error("the coordinator closed the cluster link")]
     Disconnected,
+    /// The settings give the worker group no workers.
+    #[error("a worker group needs at least one worker")]
+    NoWorkers,
 }
 
 /// The settings of a worker group.
@@ -108,6 +114,9 @@ pub(crate) fn spawn(
     base: BaseNodes,
     cluster: ClusterClient,
 ) -> Result<(GroupHandle, JoinHandle<Result<(), GroupError>>), GroupError> {
+    if config.workers == 0 {
+        return Err(GroupError::NoWorkers);
+    }
     let (mesh, timely_address) = match config.timely.take() {
         Some((listener, address)) => (Some(Arc::new(Mesh::listen(listener)?)), address),
         None => (None, String::new()),
@@ -153,6 +162,7 @@ pub(crate) fn spawn(
         running: None,
         queued: None,
         early: Vec::new(),
+        stopped: None,
         commands: None,
         stopping: None,
     };
@@ -207,6 +217,8 @@ struct Runtime {
     /// view server about a generation when it tells the groups, so a row link can arrive
     /// before the generation starts.
     early: Vec<(RowHello, RowServer)>,
+    /// The newest generation that stopped. A row link for it, or for an earlier one, closes.
+    stopped: Option<Generation>,
     /// The commands of the newest generation, which go to its workers.
     commands: Option<(Generation, Sender<Numbered>)>,
     /// The result of the group, after a stop. The thread returns it when the workers stop.
@@ -281,6 +293,7 @@ impl Runtime {
                 }
             }
             ToGroup::Stop { generation } => {
+                self.stopped = self.stopped.max(Some(generation));
                 self.early
                     .retain(|(hello, _)| hello.generation > generation);
                 if self
@@ -326,6 +339,7 @@ impl Runtime {
                 running.rows.attach(hello, link);
             }
             Some(running) if running.generation > hello.generation => {}
+            _ if self.stopped.is_some_and(|g| hello.generation <= g) => {}
             _ => self.early.push((hello, link)),
         }
     }
@@ -422,10 +436,18 @@ impl Runtime {
             Err(_) => tracing::warn!("the row sender of a generation has another owner"),
         }
         tracing::info!(generation = %running.generation, "the workers of a generation stopped");
-        match result {
-            // The workers of a generation of many groups panic when they lose a connection to
-            // another group. That ends the generation, not the group.
-            Err(GroupError::Panic(reason)) if running.members > 1 && lost_peer(&reason) => {
+        // The workers of a generation of many groups panic when they lose a connection to
+        // another group, and the mesh fails when a group goes before it connects. That ends
+        // the generation, not the group.
+        let lost = match &result {
+            Err(GroupError::Panic(reason)) if running.members > 1 && lost_peer(reason) => {
+                Some(reason.clone())
+            }
+            Err(GroupError::Mesh(e)) => Some(e.to_string()),
+            _ => None,
+        };
+        match (lost, result) {
+            (Some(reason), _) => {
                 tracing::warn!(generation = %running.generation, %reason, "the workers lost another worker group");
                 if !running.stop.is_stopped() {
                     self.send(FromGroup::Ended {
@@ -437,8 +459,8 @@ impl Runtime {
                     self.start(start);
                 }
             }
-            Err(e) => self.stop(Err(e)),
-            Ok(()) => {
+            (None, Err(e)) => self.stop(Err(e)),
+            (None, Ok(())) => {
                 if let Some(start) = self.queued.take() {
                     self.start(start);
                 }
@@ -511,7 +533,7 @@ impl Workers {
             Some(mesh) if self.addresses.len() > 1 => {
                 let connected = mesh
                     .connect(self.generation, self.place, &self.addresses, &self.stop)
-                    .map_err(GroupError::Spawn)?;
+                    .map_err(GroupError::Mesh)?;
                 let Some(sockets) = connected else {
                     // The generation stopped before every group connected.
                     return Ok(());

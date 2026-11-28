@@ -170,15 +170,20 @@ async fn run(role: Role) -> anyhow::Result<()> {
             });
             let worker = WorkerGroup::start(config, base).context("start the worker group")?;
             tracing::info!(group, workers, "the worker group runs");
+            let stopper = worker.stopper();
             let (done, mut stopped) = tokio::sync::oneshot::channel();
             std::thread::spawn(move || done.send(worker.wait()));
             tokio::select! {
                 result = &mut stopped => {
                     result?.context("the worker group stopped")?;
-                    Ok(())
                 }
-                signal = tokio::signal::ctrl_c() => Ok(signal?),
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    stopper.stop();
+                    stopped.await?.context("the worker group stopped")?;
+                }
             }
+            Ok(())
         }
         Role::ViewServer {
             coordinator,

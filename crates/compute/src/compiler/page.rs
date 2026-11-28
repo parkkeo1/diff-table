@@ -43,6 +43,7 @@ use super::dicts::DictCache;
 use super::eval::{CExpr, Input, V, Write};
 use crate::fault::Fault;
 use crate::trace::{Diff, Row, RowBatch, RowTrace, Rows, Time};
+use diff_table_plan::ParamError;
 
 /// Entries in a chunk of a [`Ranked`] list before it splits in two.
 const CHUNK: usize = 64;
@@ -321,11 +322,11 @@ impl PageSpec {
 
     /// Returns `(offset, len)` of the page of a binding with the values `values`. A null or
     /// negative bound is 0.
-    fn bounds(&self, values: &BindingValues, r: &mut Reader) -> (usize, usize) {
+    fn bounds(&self, values: &BindingValues, r: &mut Reader) -> Result<(usize, usize), ParamError> {
         let params = if self.types.is_empty() {
             Vec::new()
         } else {
-            decode_params(values, &self.types).expect("the cross decoded these values before")
+            decode_params(values, &self.types)?
         };
         let input = Input {
             row: &[],
@@ -337,7 +338,26 @@ impl PageSpec {
             V::Int(i) => usize::try_from(i.max(0)).unwrap_or(usize::MAX),
             _ => 0,
         };
-        (get(&self.offset), get(&self.len))
+        Ok((get(&self.offset), get(&self.len)))
+    }
+
+    /// Returns the bounds of the binding `id`, as [`bounds`](Self::bounds) does. If they do
+    /// not compute, the view fails, and the page is empty.
+    fn bounds_or_fail(
+        &self,
+        id: BindingId,
+        values: &BindingValues,
+        r: &mut Reader,
+        fault: &Fault,
+    ) -> (usize, usize) {
+        match fault.run(|| self.bounds(values, r)) {
+            Some(Ok(b)) => b,
+            Some(Err(e)) => {
+                fault.fail(format!("the values of binding {id} do not decode: {e}"));
+                (0, 0)
+            }
+            None => (0, 0),
+        }
     }
 
     /// Returns the partition of an input key, and the key without its binding ID.
@@ -540,9 +560,7 @@ fn ranks<'s>(
                         let part = spec.part_of(id);
                         let w = windows.entry(part).or_default();
                         let bounds = if diff > 0 {
-                            let b = fault
-                                .run(|| spec.bounds(&values, &mut reader))
-                                .unwrap_or((0, 0));
+                            let b = spec.bounds_or_fail(id, &values, &mut reader, &fault);
                             w.ids.push(id);
                             w.bounds.push(b);
                             b
@@ -733,9 +751,8 @@ where
                     for ((id, values), diff) in pending {
                         let part = spec.part_of(id);
                         if diff > 0 {
-                            let (offset, len) = fault
-                                .run(|| spec.bounds(&values, &mut reader))
-                                .unwrap_or((0, 0));
+                            let (offset, len) =
+                                spec.bounds_or_fail(id, &values, &mut reader, &fault);
                             limits.insert(id, (part, offset.saturating_add(len)));
                         } else {
                             limits.remove(&id);

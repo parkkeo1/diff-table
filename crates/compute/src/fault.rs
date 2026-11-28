@@ -47,8 +47,6 @@ impl Fault {
     }
 
     /// Returns why the view failed, if it did.
-    // The node host reads it when it reports faults.
-    #[allow(dead_code)]
     pub(crate) fn reason(&self) -> Option<String> {
         self.0.borrow().clone()
     }

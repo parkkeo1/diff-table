@@ -32,6 +32,7 @@ fn start() -> (LocalCluster, Feed) {
     let config = LocalConfig {
         workers: 2,
         tick: Duration::from_millis(2),
+        ..LocalConfig::default()
     };
     (
         LocalCluster::start(config, base).expect("the cluster starts"),

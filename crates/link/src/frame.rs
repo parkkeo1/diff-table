@@ -265,6 +265,11 @@ impl FrameReader {
         }
     }
 
+    /// Changes the largest frame that the reader accepts to `max` bytes.
+    pub fn set_max(&mut self, max: usize) {
+        self.max = max;
+    }
+
     /// Returns the buffer that the transport reads into.
     pub fn buffer(&mut self) -> &mut BytesMut {
         &mut self.buf

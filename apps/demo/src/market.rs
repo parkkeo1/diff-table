@@ -305,6 +305,8 @@ impl SourceFactory for GreeksSource {
                 next: 0,
                 spot: None,
                 quoted: HashSet::new(),
+                quoting: HashSet::new(),
+                product: String::new(),
                 upserter,
                 row: RowWriter::new(GREEK_COLUMNS),
             }),
@@ -324,7 +326,11 @@ struct GreeksPart {
     spot: Option<Spot>,
     /// The contracts of the last prices, so that the part deletes a contract that leaves the
     /// grid.
-    quoted: HashSet<String>,
+    quoted: HashSet<Contract>,
+    /// The contracts of the prices that the part makes now. Each quote reuses the set.
+    quoting: HashSet<Contract>,
+    /// The name of a contract, in a buffer that each quote reuses.
+    product: String,
     upserter: Upserter,
     row: RowWriter,
 }
@@ -334,7 +340,7 @@ impl GreeksPart {
     fn quote(&mut self, now: i64) {
         let spot = self.spot.get_or_insert_with(|| Spot::at(now));
         spot.advance(now);
-        let mut quoted = HashSet::with_capacity(self.quoted.len());
+        self.quoting.clear();
         for expiry in expiries(now) {
             for underlying in 0..UNDERLYINGS.len() {
                 let price = spot.price(underlying);
@@ -346,7 +352,9 @@ impl GreeksPart {
                             strike,
                             expiry,
                         };
-                        let product = c.product();
+                        let product = &mut self.product;
+                        product.clear();
+                        c.write_product(product);
                         if stable_hash(product.as_bytes()) % self.peers != self.index {
                             continue;
                         }
@@ -368,16 +376,17 @@ impl GreeksPart {
                         }
                         row.int(now);
                         self.upserter.push(product.as_bytes(), Some(row.finish()));
-                        self.quoted.remove(&product);
-                        quoted.insert(product);
+                        self.quoted.remove(&c);
+                        self.quoting.insert(c);
                     }
                 }
             }
         }
         // The contracts that left the grid, because their expiry closed.
-        for gone in std::mem::replace(&mut self.quoted, quoted) {
-            self.upserter.push(gone.as_bytes(), None);
+        for gone in self.quoted.drain() {
+            self.upserter.push(gone.product().as_bytes(), None);
         }
+        std::mem::swap(&mut self.quoted, &mut self.quoting);
     }
 }
 

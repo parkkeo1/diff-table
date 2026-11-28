@@ -154,6 +154,15 @@ pub(crate) enum Base {
     Dataflow(Arc<dyn BuiltinDataflow>, Vec<NodeId>),
 }
 
+impl Base {
+    fn name(&self) -> &str {
+        match self {
+            Self::Source(f) => f.name(),
+            Self::Dataflow(d, _) => d.name(),
+        }
+    }
+}
+
 /// The base nodes of a cluster, in order (see the [module docs](self)).
 ///
 /// # Examples
@@ -181,7 +190,7 @@ pub struct BaseNodes {
 impl fmt::Debug for BaseNodes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.nodes.iter().map(|b| self.name_of(b)))
+            .entries(self.nodes.iter().map(|b| b.name()))
             .finish()
     }
 }
@@ -259,7 +268,7 @@ impl BaseNodes {
                     Base::Source(f) => f.schema(),
                     Base::Dataflow(d, _) => d.schema(),
                 };
-                (self.name_of(b).to_owned(), schema.clone())
+                (b.name().to_owned(), schema.clone())
             })
             .collect()
     }
@@ -281,16 +290,9 @@ impl BaseNodes {
         (0u64..).map(NodeId::new).zip(&self.nodes)
     }
 
-    fn name_of<'a>(&self, base: &'a Base) -> &'a str {
-        match base {
-            Base::Source(f) => f.name(),
-            Base::Dataflow(d, _) => d.name(),
-        }
-    }
-
     fn find(&self, name: &str) -> Option<NodeId> {
         self.iter()
-            .find(|(_, b)| self.name_of(b) == name)
+            .find(|(_, b)| b.name() == name)
             .map(|(node, _)| node)
     }
 

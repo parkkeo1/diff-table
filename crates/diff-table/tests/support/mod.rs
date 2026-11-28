@@ -91,6 +91,7 @@ impl Harness {
         let config = LocalConfig {
             workers,
             tick: TICK,
+            ..LocalConfig::default()
         };
         let cluster = LocalCluster::start(config, base.clone()).expect("the cluster starts");
         let regions = cluster

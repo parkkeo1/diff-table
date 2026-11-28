@@ -46,6 +46,7 @@ fn main() -> anyhow::Result<()> {
         LocalConfig {
             workers: args.workers,
             tick: Duration::from_millis(100),
+            ..LocalConfig::default()
         },
         base,
     )
@@ -59,16 +60,19 @@ fn main() -> anyhow::Result<()> {
             .await
             .with_context(|| format!("bind {}", args.listen))?;
         let url = format!("http://{}", listener.local_addr()?);
-        tokio::spawn(diff_table_demo::serve(
-            listener,
-            cluster.clients().clone(),
-            url.clone(),
-        ));
-        if args.headless {
-            tracing::info!(%url, "the demo serves clients");
-            tokio::signal::ctrl_c().await.context("wait for Ctrl-C")
-        } else {
-            diff_table_demo::dashboard::run(&url).await
+        let server = diff_table_demo::serve(listener, cluster.clients().clone(), url.clone());
+        let front = async {
+            if args.headless {
+                tracing::info!(%url, "the demo serves clients");
+                tokio::signal::ctrl_c().await.context("wait for Ctrl-C")
+            } else {
+                diff_table_demo::dashboard::run(&url).await
+            }
+        };
+        // The demo ends when the dashboard or Ctrl-C ends it, or when the server fails.
+        tokio::select! {
+            result = front => result,
+            result = server => result.context("serve the clients"),
         }
     });
     // The runtime stops first, so the server drops its client sessions.

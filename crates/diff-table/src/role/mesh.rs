@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use diff_table_compute::StopSignal;
-use diff_table_link::Generation;
+use diff_table_link::{Generation, tcp};
 use flume::Receiver;
 
 use super::listen::Listener;
@@ -133,7 +133,7 @@ fn dial(
         if stop.is_stopped() {
             return Ok(None);
         }
-        match TcpStream::connect(address) {
+        match tcp::dial(address) {
             Ok(mut stream) => {
                 let mut header = Vec::with_capacity(20);
                 header.extend_from_slice(&MAGIC);
@@ -153,7 +153,7 @@ fn header(stream: &mut TcpStream) -> io::Result<(Generation, usize)> {
     let mut bytes = [0; 20];
     stream.read_exact(&mut bytes)?;
     stream.set_read_timeout(None)?;
-    stream.set_nodelay(true)?;
+    tcp::prepare(stream)?;
     if bytes[..4] != MAGIC {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

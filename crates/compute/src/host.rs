@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
@@ -70,10 +70,11 @@ impl StopSignal {
         self.stopped.store(true, Ordering::Release);
         // A worker sets the flag before it registers, or it registers before the flag is set.
         // In both cases it sees the stop: by the flag, or by this wake.
+        // This runs while a worker panics, so it must not panic on a poisoned lock.
         for thread in self
             .threads
             .lock()
-            .expect("no thread panics with the lock")
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
             thread.unpark();
@@ -90,7 +91,7 @@ impl StopSignal {
     fn register(&self) {
         self.threads
             .lock()
-            .expect("no thread panics with the lock")
+            .unwrap_or_else(PoisonError::into_inner)
             .push(std::thread::current());
     }
 }
@@ -655,8 +656,8 @@ impl NodeHost {
                 && let Some(reason) = fault.reason()
             {
                 *reported = true;
+                // The coordinator counts the failure once, for all the workers.
                 tracing::warn!(%node, %reason, "a view node failed");
-                metrics::counter!("diff_table_failed_nodes_total").increment(1);
                 self.control.report(Report::Failed {
                     node: *node,
                     worker: self.index,

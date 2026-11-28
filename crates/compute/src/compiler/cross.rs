@@ -248,10 +248,15 @@ pub(crate) fn cross<'s, L: RowLogic>(
                                 if !times.is_empty() {
                                     let mut meet = |id: BindingId, b: &Binding| {
                                         let out = logic.apply(prefix(id), key, row, &b.params);
-                                        if let Some(out) = out {
-                                            for &(t, d) in &times {
+                                        // Usually one time changes, so the row moves into
+                                        // the last give with no clone.
+                                        if let Some(out) = out
+                                            && let Some((&(t, d), rest)) = times.split_last()
+                                        {
+                                            for &(t, d) in rest {
                                                 session.give((out.clone(), t, d * b.count));
                                             }
+                                            session.give((out, t, d * b.count));
                                         }
                                     };
                                     match only {

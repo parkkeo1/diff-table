@@ -1,6 +1,7 @@
 //! The market model: the underlyings, their prices, the contracts, and Black-Scholes.
 
 use std::f64::consts::{SQRT_2, TAU};
+use std::fmt::Write as _;
 
 /// An underlying: its symbol, its share of the orders, its price at the reference time, its
 /// implied volatility, and the interval of its strikes. The values are near those of the
@@ -59,8 +60,9 @@ pub(crate) const DAYS_TO_EXPIRY: [(i64, f64); 14] = [
 /// `2 * STRIKES + 1` strikes for each underlying, expiry, and kind.
 pub(crate) const STRIKES: i32 = 15;
 
-/// A contract: its underlying, kind, strike, and expiry (days since 1970).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A contract: its underlying, kind, strike, and expiry (days since 1970). Two contracts are
+/// equal when their strikes have the same bits, so a set can hold contracts.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Contract {
     pub(crate) underlying: usize,
     pub(crate) put: bool,
@@ -68,13 +70,43 @@ pub(crate) struct Contract {
     pub(crate) expiry: i64,
 }
 
+impl PartialEq for Contract {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for Contract {}
+
+impl std::hash::Hash for Contract {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id().hash(state);
+    }
+}
+
 impl Contract {
     /// The name of the contract, for example `AAPL 2026-12-18 232.5 C`.
     pub(crate) fn product(&self) -> String {
+        let mut name = String::new();
+        self.write_product(&mut name);
+        name
+    }
+
+    /// Writes the name of the contract to the end of `out`.
+    pub(crate) fn write_product(&self, out: &mut String) {
         let (y, m, d) = civil(self.expiry);
         let kind = if self.put { 'P' } else { 'C' };
         let symbol = UNDERLYINGS[self.underlying].symbol;
-        format!("{symbol} {y}-{m:02}-{d:02} {} {kind}", self.strike)
+        let _ = write!(out, "{symbol} {y}-{m:02}-{d:02} {} {kind}", self.strike);
+    }
+
+    fn id(&self) -> (usize, bool, u64, i64) {
+        (
+            self.underlying,
+            self.put,
+            self.strike.to_bits(),
+            self.expiry,
+        )
     }
 
     /// The quote and the greeks of the contract at `now`, when its underlying has the price

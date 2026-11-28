@@ -1,16 +1,19 @@
 //! The TCP transport: links between processes.
 //!
 //! A transport connects a link end to a TCP connection. After the handshake, two threads move
-//! the messages: a reader thread decodes the frames of the connection and sends each message
-//! on a channel, and a writer thread encodes the messages of a channel into frames. The role
-//! gets a [`LinkEnd`], so its code is the same as for a link in one process.
+//! the messages. A reader thread decodes each frame and sends its message on a channel. A
+//! writer thread encodes the messages of a channel into frames. The role gets a [`LinkEnd`],
+//! so its code is the same as for a link in one process.
 //!
-//! The end that connects calls [`connect`]. The end that listens gives each connection that it
-//! accepts to [`accept`], which reads the kind of link from the hello, and then turns the
-//! connection into a link with [`Accepted::into_link`].
+//! The end that connects calls [`connect`]. The end that listens gives each accepted
+//! connection to [`accept`], which reads the kind of link from the hello. Then the listening
+//! end calls [`Accepted::into_link`].
 //!
-//! When either end closes, the transport shuts the connection down. Then the other end's
-//! receiver closes, as it does for a channel whose sender is gone.
+//! When either end closes, the transport closes the connection. Then the other end's receiver
+//! closes, as it does for a channel whose sender is gone.
+//!
+//! A process can also stop with no close, for example when its machine loses power. So each
+//! connection uses TCP keepalive, and an end finds a lost peer in about half a minute.
 //!
 //! # Examples
 //!
@@ -42,12 +45,13 @@
 //! ```
 
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::thread;
 use std::time::Duration;
 
 use bytes::Bytes;
 use flume::{Receiver, Sender};
+use socket2::{SockRef, TcpKeepalive};
 
 use crate::channel::{self, LinkEnd};
 use crate::frame::{
@@ -58,8 +62,24 @@ use crate::frame::{
 /// limit only stops a length that is not real.
 pub const MAX_FRAME: usize = 256 << 20;
 
+/// The largest hello frame. The hello is small, and its limit stops a stranger from making a
+/// reader keep a large buffer before the handshake checks the build.
+const MAX_HELLO: usize = 64 << 10;
+
 /// The time that a handshake can take before the connection closes.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The time that a connect can take before it fails.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The idle time before the first keepalive probe, the time between probes, and the number of
+/// probes with no answer before the connection fails. Together they find a lost peer in about
+/// 25 seconds.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const KEEPALIVE_RETRIES: u32 = 3;
 
 /// The number of bytes that a reader asks the socket for in each read.
 const READ_CHUNK: usize = 64 << 10;
@@ -82,6 +102,47 @@ pub enum TcpError {
     Frame(#[from] FrameError),
 }
 
+/// Connects to the process at `address`, and prepares the connection with [`prepare`]. A
+/// connect that gets no answer fails after 10 seconds.
+///
+/// # Errors
+///
+/// Returns an error if the address does not resolve, or if no address of it connects.
+pub fn dial(address: &str) -> io::Result<TcpStream> {
+    let mut last = None;
+    for addr in address.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
+            Ok(stream) => {
+                prepare(&stream)?;
+                return Ok(stream);
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the address resolves to nothing",
+        )
+    }))
+}
+
+/// Prepares a connection between two processes of a cluster. It sends small messages at
+/// once, with no delay, and it turns on TCP keepalive, so that it finds a lost peer.
+///
+/// # Errors
+///
+/// Returns an error if the system refuses an option.
+pub fn prepare(stream: &TcpStream) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    let keepalive = TcpKeepalive::new().with_time(KEEPALIVE_IDLE);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let keepalive = keepalive
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_RETRIES);
+    SockRef::from(stream).set_tcp_keepalive(&keepalive)
+}
+
 /// Opens a link of the kind `link` to the process at `address`. `build` must be equal to the
 /// build of the other process.
 ///
@@ -101,14 +162,14 @@ where
     S: Message + Send + 'static,
     R: Message + Send + 'static,
 {
-    let mut stream = TcpStream::connect(address)?;
-    stream.set_nodelay(true)?;
+    let mut stream = dial(address)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let ours = Hello::new(link, build);
     send_hello(&mut stream, &ours)?;
-    let mut reader = FrameReader::new(MAX_FRAME);
+    let mut reader = FrameReader::new(MAX_HELLO);
     let theirs = read_hello(&mut stream, &mut reader)?;
     ours.check(&theirs)?;
+    reader.set_max(MAX_FRAME);
     stream.set_read_timeout(None)?;
     Ok(bridge(stream, reader, capacity)?)
 }
@@ -129,16 +190,17 @@ pub struct Accepted {
 ///
 /// # Errors
 ///
-/// Returns an error if the connection fails, or if the handshake fails. Then this end still
-/// sent its hello, so the other end can report the mismatch.
+/// Returns an error if the connection fails, or if the handshake fails. If the hellos do not
+/// match, this end sends its hello first, so the other end can report the mismatch too.
 pub fn accept(mut stream: TcpStream, build: &str) -> Result<Accepted, TcpError> {
-    stream.set_nodelay(true)?;
+    prepare(&stream)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    let mut reader = FrameReader::new(MAX_FRAME);
+    let mut reader = FrameReader::new(MAX_HELLO);
     let theirs = read_hello(&mut stream, &mut reader)?;
     let ours = Hello::new(theirs.link(), build);
     send_hello(&mut stream, &ours)?;
     ours.check(&theirs)?;
+    reader.set_max(MAX_FRAME);
     stream.set_read_timeout(None)?;
     Ok(Accepted {
         stream,
@@ -195,10 +257,13 @@ fn read_frame(stream: &mut TcpStream, reader: &mut FrameReader) -> Result<Option
         let len = buffer.len();
         buffer.resize(len + READ_CHUNK, 0);
         let read = stream.read(&mut buffer[len..]);
-        let n = *read.as_ref().unwrap_or(&0);
-        buffer.truncate(len + n);
-        if read? == 0 {
-            return Ok(None);
+        buffer.truncate(len + *read.as_ref().unwrap_or(&0));
+        match read {
+            Ok(0) => return Ok(None),
+            Ok(_) => {}
+            // A signal stopped the read before any byte came, so read again.
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
         }
     }
 }

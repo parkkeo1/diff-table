@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
+use std::fmt::Write as _;
 
 use diff_table::compute::source::Records;
 use diff_table::data::RowWriter;
@@ -94,6 +95,8 @@ pub(crate) struct Book {
     /// The time of the book, in microseconds since 1970.
     pub(crate) clock: i64,
     row: RowWriter,
+    /// The key of the last order that the book wrote, in a buffer that each record reuses.
+    key: String,
 }
 
 impl Book {
@@ -112,6 +115,7 @@ impl Book {
             owed: 0.0,
             clock: start,
             row: RowWriter::new(super::ORDER_COLUMNS),
+            key: String::new(),
         }
     }
 
@@ -210,7 +214,8 @@ impl Book {
     fn apply(&mut self, id: u64, next: Next, now: i64, out: &mut Records) {
         if next == Next::Delete {
             self.orders.remove(&id);
-            out.push(self.key(id).as_bytes(), None);
+            self.write_key(id);
+            out.push(self.key.as_bytes(), None);
             return;
         }
         let Some(mut order) = self.orders.remove(&id) else {
@@ -255,13 +260,16 @@ impl Book {
         self.due.push(Reverse((now + wait, id, then)));
     }
 
-    fn key(&self, id: u64) -> String {
-        format!("{}{id:09}", self.prefix)
+    /// Writes the key of order `id` to `self.key`.
+    fn write_key(&mut self, id: u64) {
+        self.key.clear();
+        let _ = write!(self.key, "{}{id:09}", self.prefix);
     }
 
     /// Writes the row of order `id` at `now`.
     fn record(&mut self, id: u64, order: &Order, now: i64, out: &mut Records) {
-        let key = self.key(id);
+        self.write_key(id);
+        let key = &self.key;
         let c = &order.contract;
         let row = &mut self.row;
         row.clear();

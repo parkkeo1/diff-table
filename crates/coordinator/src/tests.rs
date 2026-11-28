@@ -631,22 +631,24 @@ fn measures_add_up_over_workers() {
     let mut c = started();
     let session = open(&mut c);
     let node = define(&mut c, session, view());
+    let source = NodeId::new(0);
     for (worker, busy) in [(0, 3), (2, 5)] {
+        let measure = Measure {
+            busy: Duration::from_millis(busy),
+            records: 10,
+        };
         report(
             &mut c,
             Report::Measured {
                 worker,
-                nodes: vec![(
-                    node,
-                    Measure {
-                        busy: Duration::from_millis(busy),
-                        records: 10,
-                    },
-                )],
+                nodes: vec![(source, measure), (node, measure)],
             },
         );
     }
-    let m = &c.measures()[0];
+    let all = c.measures();
+    assert_eq!(all[0].node, source, "a base node has measures too");
+    assert_eq!(all[0].records, 20);
+    let m = &all[1];
     assert_eq!(m.node, node);
     assert_eq!(m.busy, Duration::from_millis(8));
     assert_eq!(m.busiest, Duration::from_millis(5));

@@ -263,6 +263,10 @@ fn steady(
     client.wait((seq - 1) as f64);
     acknowledge(client, &mut sent, &mut latencies);
     latencies.sort_unstable();
+    if latencies.is_empty() {
+        println!("\nSteady phase: the client saw no batch, so it has no latencies.");
+        return;
+    }
     let at = |q: f64| {
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
         #[allow(clippy::cast_sign_loss)]

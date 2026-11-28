@@ -289,6 +289,15 @@ pub struct Iter<'a> {
     next: usize,
 }
 
+impl<'a> IntoIterator for &'a Updates {
+    type Item = <Iter<'a> as Iterator>::Item;
+    type IntoIter = Iter<'a>;
+
+    fn into_iter(self) -> Iter<'a> {
+        self.iter()
+    }
+}
+
 impl<'a> Iterator for Iter<'a> {
     type Item = (&'a [u8], &'a Row, Time, Diff);
 

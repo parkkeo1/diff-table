@@ -23,18 +23,21 @@ const ROW_ADDRESS: &str = "local";
 /// The settings of a [`LocalCluster`].
 #[derive(Debug, Clone)]
 pub struct LocalConfig {
-    /// The number of timely workers.
+    /// The number of timely workers, at least one.
     pub workers: usize,
     /// The time between two ticks.
     pub tick: Duration,
+    /// The limits of the outbox of each row link.
+    pub outbox: OutboxConfig,
 }
 
 impl Default for LocalConfig {
-    /// One worker, and a tick every 100 milliseconds.
+    /// One worker, a tick every 100 milliseconds, and the default outbox.
     fn default() -> Self {
         Self {
             workers: 1,
             tick: Duration::from_millis(100),
+            outbox: OutboxConfig::default(),
         }
     }
 }
@@ -113,7 +116,8 @@ impl LocalCluster {
     ///
     /// # Errors
     ///
-    /// Returns an error if a thread does not start.
+    /// Returns an error if the base nodes do not make a valid cluster, if the config has no
+    /// workers, or if a thread does not start.
     pub fn start(config: LocalConfig, base: BaseNodes) -> Result<Self, StartError> {
         let coordinator = Coordinator::new(CoordinatorConfig {
             groups: 1,
@@ -131,7 +135,7 @@ impl LocalCluster {
                 workers: config.workers,
                 row_address: ROW_ADDRESS.into(),
                 timely: None,
-                outbox: OutboxConfig::default(),
+                outbox: config.outbox,
             },
             base,
             group_end,
@@ -143,7 +147,10 @@ impl LocalCluster {
         let (view, view_thread) = match view::spawn("view-server".into(), connect) {
             Ok(view) => view,
             Err(e) => {
+                // The coordinator stops when the group closes its cluster link.
                 group.stop();
+                let _ = group_thread.join();
+                let _ = coordinator.join();
                 return Err(e.into());
             }
         };

@@ -67,7 +67,14 @@ impl Cluster {
         let mut base = BaseNodes::new();
         base.add_source(Arc::clone(source) as _)?;
         if groups <= 1 {
-            let cluster = LocalCluster::start(LocalConfig { workers, tick }, base)?;
+            let cluster = LocalCluster::start(
+                LocalConfig {
+                    workers,
+                    tick,
+                    ..LocalConfig::default()
+                },
+                base,
+            )?;
             return Ok(Self {
                 roles: Roles::Local(cluster),
             });
