@@ -426,6 +426,34 @@ impl Extract for RowBatcher {
     }
 }
 
+/// Returns the rows of a trace with their counts, in order by key and row. Rows whose
+/// counts add up to zero are left out.
+#[cfg(test)]
+pub(crate) fn contents(trace: &mut RowTrace) -> Vec<(Vec<u8>, Vec<u8>, i64)> {
+    use differential_dataflow::trace::TraceReader;
+    use differential_dataflow::trace::cursor::{Cursor, cursor_list};
+
+    let mut upper = Antichain::new();
+    trace.read_upper(&mut upper);
+    let batches = trace
+        .batches_through(upper.borrow())
+        .expect("the trace is complete up to its upper");
+    let (mut cursor, storage) = cursor_list(batches);
+    let mut out = Vec::new();
+    while let Some(key) = cursor.get_key(&storage) {
+        while let Some(row) = cursor.get_val(&storage) {
+            let mut count = 0;
+            cursor.map_times(&storage, |_, d| count += *d);
+            if count != 0 {
+                out.push((key.to_vec(), row.to_vec(), count));
+            }
+            cursor.step_val(&storage);
+        }
+        cursor.step_key(&storage);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

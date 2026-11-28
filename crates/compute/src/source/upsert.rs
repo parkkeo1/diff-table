@@ -34,26 +34,11 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::core::input::{Handle, Input};
 use timely::progress::frontier::AntichainRef;
 
+use super::Records;
 use crate::trace::{Row, RowBatcher, RowSpine, RowTrace, Time, Updates};
 
 /// The input of row changes.
 type RowInput = Handle<Time, CapacityContainerBuilder<Updates>>;
-
-/// The records of one tick. The keys are in one buffer. Each new row is a [`Row`] at once,
-/// because that is the form in which the arrangement keeps it.
-#[derive(Debug, Default)]
-struct Records {
-    keys: Vec<u8>,
-    /// For each record: where its key starts, where its key ends, and its row. A delete has
-    /// no row.
-    entries: Vec<(usize, usize, Option<Row>)>,
-}
-
-/// Returns the key of record `i`.
-fn key_of<'a>(keys: &'a [u8], entries: &[(usize, usize, Option<Row>)], i: usize) -> &'a [u8] {
-    let (start, end, _) = entries[i];
-    &keys[start..end]
-}
 
 /// One worker's part of an upserted collection.
 pub struct Upserter {
@@ -97,16 +82,19 @@ impl Upserter {
     /// The upserter copies the bytes, so the caller can reuse its buffers. The copy of the row
     /// is the one allocation for each record.
     pub fn push(&mut self, key: &[u8], row: Option<&[u8]>) {
-        let r = &mut self.records;
-        let start = r.keys.len();
-        r.keys.extend_from_slice(key);
-        r.entries.push((start, r.keys.len(), row.map(Row::from)));
+        self.records.push(key, row);
+    }
+
+    /// Moves all of `records` to the current tick, after the records that it has, and leaves
+    /// `records` empty. When the tick has no records yet, this costs no copy.
+    pub fn append(&mut self, records: &mut Records) {
+        self.records.append(records);
     }
 
     /// Returns the number of records in the current tick.
     #[must_use]
     pub fn pending(&self) -> usize {
-        self.records.entries.len()
+        self.records.len()
     }
 
     /// Returns the time of the next commit.
@@ -132,15 +120,15 @@ impl Upserter {
     pub fn commit(&mut self) {
         let input = self.input.as_mut().expect("the upserter is open");
         let time = *input.time();
-        let Records { keys, entries } = &mut self.records;
+        let records = &mut self.records;
 
         // The latest record of each key. The stable sort keeps the records of a key in order.
         self.order.clear();
-        self.order.extend(0..entries.len());
+        self.order.extend(0..records.len());
         self.order
-            .sort_by(|&a, &b| key_of(keys, entries, a).cmp(key_of(keys, entries, b)));
+            .sort_by(|&a, &b| records.key(a).cmp(records.key(b)));
         self.order.dedup_by(|later, earlier| {
-            let same = key_of(keys, entries, *later) == key_of(keys, entries, *earlier);
+            let same = records.key(*later) == records.key(*earlier);
             if same {
                 *earlier = *later;
             }
@@ -158,9 +146,9 @@ impl Upserter {
         let changes = &mut self.changes;
         changes.clear();
         for &i in &self.order {
-            let key = key_of(keys, entries, i);
             // The record moves its row into the changes, with no clone.
-            let mut new = entries[i].2.take();
+            let mut new = records.take_row(i);
+            let key = records.key(i);
             cursor.seek_key(&storage, key);
             if cursor.get_key(&storage) == Some(key) {
                 while let Some(old) = cursor.get_val(&storage) {
@@ -187,8 +175,7 @@ impl Upserter {
         }
         input.send_batch(changes);
         input.advance_to(time + 1);
-        keys.clear();
-        entries.clear();
+        records.clear();
     }
 
     /// Lets the arrangement forget the history before `time`. Call it after the probe passes
@@ -213,33 +200,11 @@ impl Upserter {
 
 #[cfg(test)]
 mod tests {
-    use differential_dataflow::trace::cursor::{Cursor, cursor_list};
     use timely::dataflow::ProbeHandle;
     use timely::dataflow::operators::Probe;
-    use timely::progress::Antichain;
 
     use super::*;
-
-    /// The rows of the arrangement with their counts, in order by key.
-    pub(crate) fn contents(trace: &mut RowTrace) -> Vec<(Vec<u8>, Vec<u8>, i64)> {
-        let mut upper = Antichain::new();
-        trace.read_upper(&mut upper);
-        let batches = trace.batches_through(upper.borrow()).expect("complete");
-        let (mut cursor, storage) = cursor_list(batches);
-        let mut out = Vec::new();
-        while let Some(key) = cursor.get_key(&storage) {
-            while let Some(row) = cursor.get_val(&storage) {
-                let mut count = 0;
-                cursor.map_times(&storage, |_, d| count += *d);
-                if count != 0 {
-                    out.push((key.to_vec(), row.to_vec(), count));
-                }
-                cursor.step_val(&storage);
-            }
-            cursor.step_key(&storage);
-        }
-        out
-    }
+    use crate::trace::contents;
 
     fn row(key: &str, v: &str) -> (Vec<u8>, Vec<u8>, i64) {
         (key.as_bytes().to_vec(), v.as_bytes().to_vec(), 1)
