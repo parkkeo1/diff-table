@@ -2,15 +2,15 @@
 
 diff-table is a library for building applications that serve live, ticking tables as incremental views.
 
-Built on top of [timely] and [differential dataflow], it lets clients add views on the fly and watch them update live. Views are written as [Polars]-style plans with filters, aggregations, joins, and sorts. Views can build on other views, forming a graph that timely dataflow spreads across workers and processes. Viewers with different filters or page ranges share one view's computation, and each client receives a view as a snapshot, then a stream of diffs.
+Built on top of [timely] and [differential dataflow], it lets clients add views on the fly and watch them update live. Views are written as Polars-style plans with filters, aggregations, joins, and sorts. Views can build on other views, forming a graph that timely dataflow spreads across workers and processes. Viewers with different filters or page ranges share one view's computation, and each client receives a view as a snapshot, then a stream of diffs.
 
 ## Motivation
 
-A common way to build data-dense UIs is to query the backend over and over to keep each view up to date, often through a REST API in front of an OLAP database. Each refresh runs the whole query again, even when only a few rows changed. So the same work repeats, it grows with the data, and a view is only as fresh as its last poll. With many users watching, the same queries run many times over.
+A common way to build data-dense UIs is to query the backend over and over to keep each client view up to date, often through a REST API in front of an OLAP database like ClickHouse. Each refresh re-runs the whole query even if only a few underlying rows changed. As data and users grow, this model results in a lot of unnecessarily repeated compute.
 
-_Incremental view maintenance_ is an alternative to the polling pattern. When an input changes, only the change to each view is computed, rather than the whole view again. Many systems are already built around this idea, such as [Materialize], [RisingWave], [Feldera], and [Arroyo].
+_Incremental view maintenance_ is an alternative to this polling pattern. When an input changes, only the change to each view is computed, rather than the whole view again. Many systems are already built around this idea, such as [Materialize], [RisingWave], [Feldera], and [Arroyo].
 
-Live views over trading data are a good use case for incremental computation. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made.
+Live views over trading data are a good use case. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made. During busy conditions, sub-second freshness and tick consistency across views become important.
 
 diff-table is also built around incremental views, but as a library rather than a full database or service. It deliberately lacks [SQL support][against-sql]; views are instead defined with Polars-style plans. It aims to provide reusable building blocks for defining, running, and managing views as a dynamic graph of dataflows rather than a static, pre-defined pipeline.
 
@@ -47,7 +47,6 @@ For every type and function, see the API reference on [docs.rs](https://docs.rs/
 [timely]: https://github.com/TimelyDataflow/timely-dataflow
 [timely dataflow]: https://github.com/TimelyDataflow/timely-dataflow
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow
-[Polars]: https://pola.rs
 [Incremental]: https://github.com/janestreet/incremental
 [Materialize]: https://github.com/MaterializeInc/materialize
 [DBSP]: https://github.com/feldera/feldera/tree/main/crates/dbsp
