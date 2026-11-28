@@ -13,7 +13,7 @@ use diff_table_data::{DataType, Dictionaries, Encoding, Field, Layout, RowWriter
 use diff_table_plan::BindingId;
 use diff_table_plan::{
     AggFn, BinaryOp, Catalog, Checker, ErrorKind, Expr, ExprContext, Literal, Plan, PlanError,
-    Table, TableType,
+    SortKey, Table, TableType,
 };
 use differential_dataflow::collection::VecCollection;
 use differential_dataflow::operators::arrange::arrangement::Arranged;
@@ -22,6 +22,7 @@ use super::agg::{AggPlan, Contributor, Finisher, Slot, aggregate};
 use super::cross::{Bindings, Guarded, RowLogic, cross};
 use super::dicts::{DictCache, DictSlot, PlanDicts};
 use super::eval::{CExpr, Input, Read, V, Write, read_of, write, write_of};
+use super::page::{PageSpec, Reader, SortSpec, page};
 use crate::fault::Fault;
 use crate::trace::{Diff, Row, RowTrace, Rows, Time, arrange_rows};
 
@@ -501,7 +502,17 @@ impl<'s> Compiler<'_, 's> {
                 let n = self.node(input)?;
                 self.group_by(n, keys, aggs, ty)
             }
-            Table::Sort { .. } | Table::Slice { .. } => Err(not_yet("sort", "sort and slice")),
+            Table::Sort { .. } => Err(not_yet(
+                "sort",
+                "a sort with no slice, because the rank of each row changes on each insert,",
+            )),
+            Table::Slice { input, offset, len } => {
+                let Table::Sort { input: sorted, by } = input.as_ref() else {
+                    return Err(not_yet("slice", "a row operation between sort and slice"));
+                };
+                let n = self.node(sorted)?;
+                self.slice(n, by, offset, len, ty)
+            }
             Table::Join { .. } => Err(not_yet("join", "join")),
         }
     }
@@ -597,6 +608,117 @@ impl<'s> Compiler<'_, 's> {
             filters: Vec::new(),
             identity: true,
             bound,
+        })
+    }
+
+    /// Runs the pending row operations of `n`, and returns a node whose rows are the result.
+    fn materialize(&mut self, n: Node<'s>) -> Result<Node<'s>, CompileError> {
+        let compiled = self.finish(n)?;
+        let base = match compiled.output {
+            Output::Arranged(a) => Base::Arranged(a),
+            Output::Rows(r) => Base::Rows(r),
+        };
+        let outputs = self.columns(&compiled.ty.fields, &compiled.encodings)?;
+        Ok(Node {
+            base,
+            base_encodings: compiled.encodings.clone(),
+            ty: compiled.ty,
+            outputs,
+            encodings: compiled.encodings,
+            filters: Vec::new(),
+            identity: true,
+            bound: compiled.bound,
+        })
+    }
+
+    /// Compiles `sort(by).slice(offset, len)` over `n`, whose type is `ty`.
+    ///
+    /// When the row operations of `n` read no parameter, the page sorts the base rows of `n`,
+    /// and the operations run after it, on the rows of the page only. So the page keeps
+    /// pointers to the shared base rows, and a change outside the page costs no projection.
+    /// Otherwise, the operations run first, once for each binding.
+    fn slice(
+        &mut self,
+        n: Node<'s>,
+        by: &[SortKey],
+        offset: &Expr,
+        len: &Expr,
+        ty: TableType,
+    ) -> Result<Node<'s>, CompileError> {
+        let reads_params = n.filters.iter().chain(&n.outputs).any(CExpr::uses_params);
+        let mut n = if reads_params {
+            self.materialize(n)?
+        } else {
+            n
+        };
+        let mut keys = Vec::with_capacity(by.len());
+        for (i, k) in by.iter().enumerate() {
+            let at = format!("sort.by[{i}]");
+            let e = self.expr(&k.expr, &n, &at)?;
+            if e.uses_params() {
+                return Err(not_yet(&at, "a parameter in a sort key"));
+            }
+            let dtype = self
+                .checker
+                .expr(&k.expr, &n.ty.fields, ExprContext::Row)
+                .map_err(|kind| plan_err(&at, kind))?
+                .dtype;
+            let encoding = encoding_of(&e, &dtype, &n.base_encodings);
+            let slot = self.dict_slot(&encoding, &at)?;
+            keys.push(SortSpec {
+                expr: e,
+                write: write_of(&encoding, slot),
+                descending: k.descending,
+                nulls_last: k.nulls_last,
+            });
+        }
+        let offset = self.expr(offset, &n, "slice.offset")?;
+        let len = self.expr(len, &n, "slice.len")?;
+        let per_binding = n.bound || offset.uses_params() || len.uses_params();
+        let filters = std::mem::take(&mut n.filters);
+        let spec = PageSpec {
+            cols: CExpr::cols_of(filters.iter().chain(keys.iter().map(|k| &k.expr))),
+            keys,
+            filters,
+            offset,
+            len,
+            layout: Layout::new(n.base_encodings.clone()),
+            types: Rc::clone(&self.param_types),
+            input_bound: n.bound,
+            per_binding,
+        };
+        // The page shows the outputs of `n`, which it computes only for the rows it sends.
+        let mut show = (!n.identity).then(|| self.program(&n)).transpose()?;
+        let readers = [(); 2].map(|()| Reader {
+            cache: self.plan_dicts.cache(),
+            spans: Vec::new(),
+        });
+        let arranged = match n.base {
+            Base::Arranged(a) => a,
+            Base::Rows(r) => arrange_rows(r, "PageRows"),
+        };
+        let show = move |row: &Row| match show.as_mut() {
+            Some(program) => program.run(row, &[]),
+            None => Some(Row::clone(row)),
+        };
+        let rows = page(
+            arranged,
+            self.bindings.as_ref(),
+            spec,
+            readers,
+            show,
+            &self.fault,
+        );
+        let outputs = self.columns(&ty.fields, &n.encodings)?;
+        Ok(Node {
+            base: Base::Rows(rows),
+            base_encodings: n.encodings.clone(),
+            ty,
+            outputs,
+            encodings: n.encodings,
+            filters: Vec::new(),
+            identity: true,
+            bound: per_binding,
         })
     }
 

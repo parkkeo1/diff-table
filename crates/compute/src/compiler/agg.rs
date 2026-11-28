@@ -567,7 +567,7 @@ pub(crate) fn aggregate<'s>(
 /// Appends a key whose bytes compare in the order of `v`, for a value written as `w`. The
 /// keys of one slot are prefix-free, so the inverted keys have the reverse order.
 #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
-fn sort_key(v: &V<'_>, w: &Write, d: &mut DictCache, out: &mut Vec<u8>) {
+pub(crate) fn sort_key(v: &V<'_>, w: &Write, d: &mut DictCache, out: &mut Vec<u8>) {
     let int = |i: i64| ((i as u64) ^ (1 << 63)).to_be_bytes();
     match (w, v) {
         (Write::Float, V::Int(i)) => out.extend_from_slice(&float_key(*i as f64).to_be_bytes()),

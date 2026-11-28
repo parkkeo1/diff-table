@@ -8,6 +8,7 @@ mod compile;
 mod cross;
 mod dicts;
 mod eval;
+mod page;
 #[cfg(test)]
 mod tests;
 
