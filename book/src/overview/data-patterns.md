@@ -1,21 +1,21 @@
-# Data patterns
+# Data Patterns
 
-Live data comes in a few common shapes. This chapter describes the shapes that diff-table handles, and how it handles each one.
+Live data tends to come in a few familiar shapes. Let's look at the ones diff-table is built for, and at how it handles each of them.
 
-## Updates by key
+## Updates by Key
 
-Many sources send the latest version of a record each time it changes, such as an order that moves from open to filled. Each record has a unique key, and each message holds the full row: all the columns, changed and unchanged. A new message for a key replaces the row of that key, and a delete removes it.
+Many sources send the latest version of a record every time it changes. Think of an order that moves from open to partly filled to filled. Each record has a unique key, and each message carries the full row: every column, whether it changed or not. A new message for a key replaces that key's row, and a delete removes it.
 
-An **upsert source** handles this pattern. It keeps the latest row of each key, and it makes diffs from each message and that row. Its table holds one row for each live key, so its size depends on the number of keys, not on the number of messages.
+An _upsert source_ handles this pattern. It remembers the latest row for each key, and when a message arrives, it compares the new row with the old one to produce diffs. Its table holds one row per live key, so its size depends on how many keys there are, not on how many messages have arrived.
 
-The source must deliver all the messages of one key in order. A message system that keeps the messages of one key in one partition does this.
+For this to work, the source has to deliver all the messages for one key in order. A message system that keeps all the messages for a key in one partition does exactly that.
 
-## Snapshot grids
+## Snapshot Grids
 
-Some tables have a fixed shape, such as the current totals by category and region. A grid like this is usually a view: a group-by over a table of updates. It can also come from a source that sends the full grid, with one key for each cell or row. Either way, a change to the grid reaches clients as diffs of the rows that changed.
+Some tables have a fixed shape, such as the current totals by category and region. Usually a grid like this is a view: a group-by over a table of updates. It can also come straight from a source that sends the whole grid, with one key for each cell or row. Either way, when the grid changes, clients get diffs for just the rows that changed.
 
-## Append-only history
+## Append-Only History
 
-Some sources only add records, such as the measurements of a device over time. Clients often want both the latest values and the history.
+Other sources only ever add records, like the readings of a device over time. Clients often want two things from data like this: the latest values, and the history behind them.
 
-The first version does not have a source kind for this pattern. A later version adds append-only sources, with a **retention policy** that limits how much history each table keeps in memory. We describe that policy when we build it. Until then, you can store a bounded history with an upsert source, for example with one key for each device and minute.
+The first version doesn't have a source kind for this pattern yet. We plan to add append-only sources later, with a _retention policy_ that limits how much history each table keeps in memory, and we'll describe that policy properly once we build it. In the meantime, you can keep a bounded history with an upsert source, for example by using one key for each device and minute.

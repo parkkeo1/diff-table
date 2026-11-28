@@ -1,36 +1,35 @@
 # Introduction
 
-diff-table is a Rust library for live, ticking tables. You define views over tables of data, and diff-table keeps each view up to date while the data changes. A client that watches a view gets all of its rows once, and after that it gets only the rows that change.
+Picture a dashboard that a few hundred people keep open all day. It shows totals by region, the latest few hundred events, and a ranked list of the busiest accounts. The data underneath changes thousands of times a second. You could recompute every panel from scratch each time something changes, but that wastes work, and it gets slower as the data grows. What you'd really like is for each panel to update by exactly what changed, and for every person who watches the same panel to share that work.
 
-diff-table uses [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental work: when an input changes, it computes only the change to each output, not the whole output again. diff-table adds the parts that an application needs around that core:
+That's the problem diff-table solves. It's a Rust library for live, ticking tables. You define views over your data, and diff-table keeps each view up to date as the data changes. A client that watches a view gets all of its rows once, and from then on it gets only the rows that change.
 
-- Tables with typed columns, in a compact row format.
-- Views that you build from plans in the style of [Polars], and that you add and remove while the system runs.
+diff-table is built on [timely dataflow] and [differential dataflow], which do the hard incremental work: when an input changes, differential dataflow computes only the change to each output rather than the whole output again. diff-table adds the pieces an application needs around that core:
+
+- Tables with typed columns, stored in a compact row format.
+- Views that you build from plans in the style of [Polars], and that you can add and remove while the system runs.
 - Roles that run the computation, coordinate it, and serve clients, in one process or in many.
 - A client protocol that any language can use, and a client library in Rust.
 
-diff-table is for dashboards and user interfaces over data that changes quickly, such as events, measurements, and the metrics that come from them. It computes each view once, keeps it current as its inputs change, and shares it with every client that watches it.
+It's meant for dashboards and user interfaces over data that changes quickly, such as events, measurements, and the metrics that come from them. Each view is computed once, kept current as its inputs change, and shared with every client that watches it.
 
-## Who this book is for
+## Who This Book Is For
 
-This book is for developers who build applications with diff-table. You should know Rust. You do not need to know timely dataflow or differential dataflow. The book uses their terms where they fit, and it links to their documentation.
+This book is for developers who build applications with diff-table. We assume you know Rust. You don't need to know timely or differential dataflow, though. We'll use their terms where they fit, and we'll link to their documentation when you want to go deeper.
 
 ## Inspiration
 
-Jane Street's [Incremental] library and its uses in their systems inspire much of diff-table. Incremental computes values that depend on other values, and it updates only what an input change affects. We use Incremental as a reference for ideas, but we do not copy its design or its API.
+Much of diff-table's thinking comes from Jane Street's [Incremental] library and the way they use it in their systems. Incremental computes values that depend on other values, and when an input changes, it updates only what that change affects. We use it as a source of ideas, but we don't copy its design or its API.
 
 ## Status
 
-diff-table is under development. This book describes the design that the crates implement, and some parts of the design do not have code yet. The [Known limits](./limits.md) chapter lists what the first version does not do, and [Non-goals](./non-goals.md) lists what diff-table does not try to do.
+diff-table is still under development. This book describes the design that the crates implement, and a few parts of that design don't have code yet. If you want to know what the first version can't do, read [Known Limits](./limits.md). For the things diff-table deliberately doesn't try to do, see [Non-Goals](./non-goals.md).
 
-## The parts of this book
+## How This Book Is Organized
 
-- The **Overview** chapters describe what diff-table does. They cover its features, its data model, the shapes of data that it handles, and the scale that we design it for.
-- **Terms and concepts** defines the words that the rest of the book and the API use, such as node, view, tick, and viewport.
-- **Design** explains the links between the roles, the client protocol, and the demo application.
-- **Scope** lists the known limits of the first version and the non-goals.
+The first part, the overview, tells you what diff-table does: its features, how it models data, the shapes of data it handles well, and the scale we're designing for. Then the terms-and-concepts part introduces the words the rest of the book and the API use, such as *node*, *view*, *tick*, and *viewport*. The design part goes under the hood. It covers how the roles talk to each other, what the client protocol looks like, and how the demo application fits the pieces together. Finally, the scope part lists the known limits of the first version and the non-goals.
 
-The API reference is the rustdoc of each crate.
+For the details of each type and function, see the rustdoc of each crate. That's the API reference, and this book doesn't repeat it.
 
 [timely dataflow]: https://github.com/TimelyDataflow/timely-dataflow
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow

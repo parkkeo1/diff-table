@@ -1,26 +1,26 @@
-# The demo
+# The Demo
 
-The crate `diff-table-demo` in `apps/demo` shows how an application puts diff-table together. It has a simulated options market, four views of it, and a dashboard in the terminal.
+It's one thing to read about roles and links, and another to watch them run. The `diff-table-demo` crate in `apps/demo` puts all the pieces together in a small but realistic application: a simulated options market, four views over it, and a dashboard that runs in your terminal.
 
-## The market
+## The Market
 
-The market is two source kinds, `orders` and `greeks`. About 2,000 new orders arrive each second, on the contracts of ten well-known underlyings. Each order goes from `open` to `partial` and `filled`, or to `cancelled`. The market deletes an order two minutes after its last change. The `greeks` table has the quote and the greeks of each contract in a fixed grid, and the market prices the grid again each second.
+The market is made of two source kinds, `orders` and `greeks`. About 2,000 new orders arrive every second, spread across the contracts of ten well-known underlyings. An order moves from `open` to `partial` and `filled`, or else to `cancelled`, and the market deletes it two minutes after its last change. Alongside the orders, the `greeks` table holds the quote and the greeks for each contract in a fixed grid, and the market reprices the whole grid every second.
 
-Each worker makes its own part of both tables, with no messages between workers. The key of each order names its worker, and each contract belongs to the worker of the hash of its name. The price of each underlying is a function of the time, so every worker uses the same prices. So the market keeps the source contract in one process or in many, and a new generation makes its rows again from the clock.
+Here's a design problem the demo has to solve. Each worker makes its own part of both tables, and the workers never send each other messages. So how do they agree on anything? The answer is that nothing depends on coordination. Every order's key names the worker that made it, and each contract belongs to whichever worker its name hashes to. Prices are a function of the clock, so every worker computes the same prices on its own. That's enough for the market to keep the source contract, whether it runs in one process or many, and a new generation can rebuild its rows from the clock alone.
 
-## One process
+## One Process
 
-`diff-table-demo` runs every role in one process, serves the client protocol on `127.0.0.1:8080`, and shows the dashboard:
+The quickest way to try it is the `diff-table-demo` binary. It runs every role in one process, serves the client protocol on `127.0.0.1:8080`, and shows the dashboard:
 
 ```sh
 cargo run --release -p diff-table-demo --bin diff-table-demo
 ```
 
-Press `q` to quit. With `--headless`, the demo serves clients and prints its logs, with no dashboard.
+Press `q` to quit. If you'd rather not have the dashboard, pass `--headless`, and the demo will serve clients and print its logs instead.
 
-## Many processes
+## Many Processes
 
-The binary `diff-table` runs one role in each process. Build it with `cargo build --release -p diff-table-demo`, and find it in `target/release`. This example runs a cluster of two worker groups on one machine. Start each command in a terminal of its own:
+The `diff-table` binary runs one role per process. You can build it with `cargo build --release -p diff-table-demo`, and you'll find it in `target/release`. This example runs a cluster of two worker groups on one machine. Start each command in its own terminal:
 
 ```sh
 diff-table coordinator --groups 2
@@ -30,7 +30,7 @@ diff-table view-server --listen 127.0.0.1:8080
 diff-table dashboard --url http://127.0.0.1:8080
 ```
 
-Each command has `--help`, which lists its flags and their defaults. These commands make this cluster. The labels give the ports of these commands:
+Every command has a `--help` that lists its flags and their defaults. Here's the cluster those commands build, with the ports they use:
 
 ```mermaid
 flowchart TB
@@ -47,13 +47,13 @@ flowchart TB
     V <-->|"HTTP"| D
 ```
 
-On many machines, bind each listener to an interface that the other machines can reach. If the other machines reach it at another address, give that address with `--row-address`, `--timely-address`, or `--url`.
+To spread the cluster across machines, bind each listener to an interface the other machines can reach. If they reach it at a different address, say so with `--row-address`, `--timely-address`, or `--url`.
 
-## The views
+## The Views
 
-The dashboard defines four views:
+The dashboard defines four views, each showing off a different part of the plan language:
 
-1. **Risk by symbol** joins each order to the greeks of its contract. It shows the net delta and vega of the fills of each symbol.
-2. **Exchanges** shows the orders, the fill rate, and the cancels of each exchange.
-3. **Latest fills** shows the newest fills, with the mark and the delta of each contract.
-4. **Largest resting limit orders** shows the open limit orders with the most premium left to fill.
+1. *Risk by symbol* joins each order to the greeks of its contract, and shows the net delta and vega of the fills for each symbol.
+2. *Exchanges* shows the orders, the fill rate, and the cancels for each exchange.
+3. *Latest fills* shows the newest fills, with the mark and the delta of each contract.
+4. *Largest resting limit orders* shows the open limit orders with the most premium left to fill.

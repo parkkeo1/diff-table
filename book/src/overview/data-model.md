@@ -1,18 +1,18 @@
-# The data model
+# The Data Model
 
-This chapter describes how diff-table holds data: tables, keys, rows, column types, and changes.
+Everything in diff-table is a table, and everything that happens to a table is a change to some of its rows. In this chapter, we'll look at how diff-table holds that data: tables and keys, the kinds of change, the types a column can have, and how rows are laid out in memory.
 
-## Tables, keys, and rows
+## Tables, Keys, and Rows
 
-A **table** is a set of rows with the same columns. Each row has a **key**, and a key is unique in its table. For a source table, the key comes from the data, such as an order ID. For a view, the key comes from the plan. For example, the key of a grouped view is its group keys, and the key of a page is its sort key.
+A _table_ is a set of rows that all have the same columns, and every row has a _key_ that no other row in the table shares. Where the key comes from depends on the table. In a source table, it comes from the data itself, such as an order ID. In a view, the plan decides it: a grouped view is keyed by its group keys, for example, and a page is keyed by its sort key.
 
 ## Changes
 
-Tables change through diffs. A **diff** adds one row to a table, or removes one row, at a given time. To update the row of a key, diff-table removes the old row and adds the new row in the same tick. So every change is a list of additions and removals. The diffs of one tick sum, so their order inside the tick does not matter. [Changes and time](../concepts/changes-and-time.md) explains diffs in more detail.
+Tables change through diffs. A _diff_ adds one row to a table, or removes one row, at a particular time. There's no separate "update" operation. When the row for a key changes, diff-table removes the old row and adds the new one in the same tick. That might seem roundabout at first, but it keeps the model small: every change is just a list of additions and removals. Because the diffs of a tick add up, their order inside the tick doesn't matter. We'll look at diffs more closely in [Changes and Time](../concepts/changes-and-time.md).
 
-## Column types
+## Column Types
 
-Each column has a type. The names of the types follow Polars:
+Every column has a type, and the type names follow Polars:
 
 | Type | Values |
 |---|---|
@@ -29,22 +29,27 @@ Each column has a type. The names of the types follow Polars:
 
 Any column can hold nulls.
 
-The first version stores lists and maps, and sends them to clients, but it has few operations on them. Timely and differential dataflow put no limit on the types of data, so we can add operations later. A list could become rows of its own, or a group could collect its values into a list.
+The first version can store lists and maps and send them to clients, but it can't do much else with them yet. That's a limit of our operators, not of the engine underneath. Timely and differential dataflow don't restrict the types of data they carry, so there's room to grow here. A list could become rows of its own, for instance, or a group could collect its values into a list.
 
-## Strings and dictionaries
+## Strings and Dictionaries
 
-Many string columns hold only a few distinct values, such as a category or a region. diff-table stores the values of such a column in a **dictionary**, and each row holds a small integer ID in place of the text. A dictionary only grows, and an ID never changes while the cluster runs. Every process of a cluster gives the same ID to the same string. So a group or a join on a string column works the same on every worker.
+A lot of string columns hold only a handful of distinct values, like a category or a region. Storing the same few strings in millions of rows would waste a lot of memory, so diff-table keeps the values of such a column in a _dictionary_, and each row holds a small integer ID in place of the text. Dictionaries only ever grow, and an ID never changes while the cluster runs. What's more, every process in a cluster gives the same ID to the same string, which means a group or a join on a string column works the same way on every worker.
 
-A string column with many distinct values, such as a record ID or a note, stores its text in the row.
+A string column with many distinct values, such as a record ID or a free-form note, wouldn't gain anything from a dictionary. Its text is stored in the row.
 
-## The row format
+## The Row Format
 
-diff-table stores keys and rows as bytes in its own **row format**. A float takes 8 bytes. An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space. A dictionary string takes its ID as a variable-length integer, and other strings take a length and their bytes. A list or a map takes a count, a bitmap of its nulls, and its elements. Lists and maps can hold other lists and maps.
+Inside diff-table, keys and rows are bytes in its own _row format_, which is designed to be compact and quick to read. Here's what each kind of value takes up:
 
-Each row starts with a bitmap that has one bit for each column, so a null costs one bit and no value. A row does not store an offset for each column. A row of more than 32 columns stores the offset of each block of 32 columns. So a reader finds any column after at most 31 values.
+- A float takes 8 bytes.
+- An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space.
+- A dictionary string takes its ID, also as a variable-length integer. Any other string takes its length and then its bytes.
+- A list or a map takes a count, a bitmap of its nulls, and then its elements. Lists and maps can hold other lists and maps.
 
-## Partitions and workers
+Every row starts with a bitmap that has one bit per column, so a null costs a single bit and no value at all. You might expect a row to store where each column starts, but that would add 4 bytes per column to every row. Instead, a row with more than 32 columns stores where each block of 32 columns starts. A reader jumps to the right block and then walks past at most 31 values to find the column it wants.
 
-Each worker of a cluster holds a share of each table, by key. A source divides its records into **partitions**, and each worker reads its share of the partitions. All the records of one key reach the same worker, in order.
+## Partitions and Workers
 
-Users do not see these shares. A view reads and combines all the shares of a table. So a total over all categories, or a top 10 across categories, works as you expect.
+In a cluster, every table is divided by key, and each worker holds a share of it. Sources split their records into _partitions_, and each worker reads its share of those. All the records for one key reach the same worker, and they arrive in order.
+
+You won't see these shares when you use diff-table. A view reads and combines all the shares of a table, so a total across all categories, or a top 10 across categories, works just as you'd expect.

@@ -22,7 +22,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Failures.** A view that panics fails alone. A broken row link ends the compute session. A lost worker group ends the generation. Each worker measures the time and records of each view.
 - **Versions.** Every crate has `publish = false`. We pin `differential-dataflow = "=0.26.1"`. The MSRV is 1.88.
 - **CI** is one GitHub Actions job in the free tier: fmt, clippy, tests with `--locked`, and an MSRV check.
-- **The book** uses mdbook-mermaid (`cargo install mdbook-mermaid`). Build it with `mdbook build book`, or browse it with `mdbook serve book`.
+- **The book** uses mdbook-mermaid (`cargo install mdbook-mermaid`). Build it with `mdbook build book`, or browse it with `mdbook serve book`. The `diff-table-book` crate includes every chapter as a doc comment, so `cargo test` compiles the Rust samples. The prose follows the style of the Rust Book.
 
 ## Open questions
 
@@ -33,7 +33,6 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 ## New issues from this session
 
 - **Fixed: a define before the compute session failed.** CI caught it in the demo test, and the dashboard had the same race. Now a define waits for the session, and so does a define in flight when a session ends. Only a new name for an existing node still needs a session.
-- **No test compiles book code.** We checked by hand that the plan example in `concepts/plans.md` compiles today, but no test compiles it. Consider `mdbook test` with the crate on its path, or a doc test that includes the chapter.
 - **The mdbook-mermaid build warns** that the plugin targets mdbook 0.5.0, and we run 0.5.4. The build works.
 - **Subgraph edges in Mermaid** leave empty space under the subgraph in two diagrams (roles and demo). It is cosmetic.
 
@@ -67,5 +66,4 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 1. Decide the open questions above, starting with the durable source cache.
 2. Profile memory during updates, and try compaction or merge effort.
-3. Add a test that compiles the book's Rust examples.
-4. Add append-only sources with a retention policy, and general joins.
+3. Add append-only sources with a retention policy, and general joins.

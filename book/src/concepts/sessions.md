@@ -1,6 +1,6 @@
-# Sessions and viewports
+# Sessions and Viewports
 
-Clients get rows through client sessions, and view servers get them through compute sessions. This chapter explains both kinds of session, and the path of one change.
+We've seen how a cluster keeps its nodes up to date. Now let's follow the rows out of the cluster and onto someone's screen. Two kinds of session carry them there: view servers get rows through compute sessions, and clients get rows through client sessions.
 
 ```mermaid
 flowchart LR
@@ -10,31 +10,31 @@ flowchart LR
     G["Worker groups"] -->|"rows of the compute session"| V
 ```
 
-## Sessions between a view server and the coordinator
+## Sessions Between a View Server and the Coordinator
 
-A view server talks to the coordinator in a **compute session**. In it, the view server defines plans, subscribes to nodes, and adds and removes bindings. When a compute session ends, the coordinator removes its bindings, its subscriptions, and its holds on nodes.
+A view server talks to the coordinator in a _compute session_. Within it, the view server defines plans, subscribes to nodes, and adds and removes bindings. When the compute session ends, the coordinator cleans up after it: it removes the session's bindings, its subscriptions, and its holds on nodes.
 
-A **subscription** delivers the rows of a node to a view server: first every current row, and then the diffs of each tick. For each subscription, every worker runs an **export**: a small dataflow that imports the node's arrangement and sends its rows. If the node has parameters, the export sends only the rows of that view server's bindings.
+A _subscription_ delivers a node's rows to a view server: first every current row, then the diffs of each tick. For each subscription, every worker runs an _export_, which is a small dataflow that imports the node's arrangement and sends its rows. If the node has parameters, the export only sends the rows of that view server's bindings.
 
-Exports send their rows to the view server through their worker group's connection to it. Each connection has an **outbox**. When the view server reads slowly, rows wait in the outbox, and the outbox merges them. It sums the diffs of the same row, and it keeps only the latest progress. The outbox never makes a worker wait. If the outbox grows past its limit, the worker group ends the connection, and the view server starts again with new snapshots. `LocalConfig::outbox` and the configuration of `WorkerGroup` set the limit.
+Exports send their rows over their worker group's connection to the view server, and each of those connections has an _outbox_. What happens when a view server falls behind? The rows wait in the outbox, and the outbox merges them while they wait. It adds up the diffs for the same row, and it keeps only the latest progress. The point is that a worker never has to wait for a slow view server. If the outbox grows past its limit anyway, the worker group closes the connection, and the view server starts over with fresh snapshots. You set that limit with `LocalConfig::outbox`, or in the configuration of a `WorkerGroup`.
 
-## Client sessions and viewports
+## Client Sessions and Viewports
 
-A client talks to a view server in a **client session**. The session is one stream from the view server to the client. The first message on the stream gives the address of the view server, and the client sends its requests for the session to that address.
+On the other side, a client talks to a view server in a _client session_. The session is one long stream of events from the view server to the client. Its first event tells the client the address of the view server, and that's where the client sends its requests for the session.
 
-A **viewport** is what one client sees of one node: the node, the parameter values that the client chose, and the matching rows. Viewports with the same values share a binding. For each binding, the view server keeps the current rows in a **store**.
+A _viewport_ is what one client sees of one node: the node itself, the parameter values the client chose, and the rows that match. Viewports with the same values share a binding, and for each binding, the view server keeps the current rows in a _store_.
 
-A viewport gets a **snapshot** of all its rows when its store is ready, and after that a diff for each tick. When a client changes the values of a viewport, the viewport keeps its old rows until the new store is ready. Then the client gets only the difference between the two. If the same tick also changed the old rows, the client gets a new snapshot instead.
+Once its store is ready, a viewport gets a _snapshot_ of all its rows, and after that a diff for each tick. Changing a viewport's values doesn't blank the screen. The viewport keeps its old rows until the new store is ready, and then the client gets just the difference between the two. The one exception is when the same tick also changed the old rows. In that case, the client gets a new snapshot instead.
 
-## Ticks reach a session at once
+## Ticks Reach a Session All at Once
 
-A view server has one time for all its stores. It applies tick *t* when every subscription with a ready snapshot has progress past *t*. Then it sends each client session all the changes of that tick as one update. So the viewports of one client always agree. For example, a table of orders and a total of the same orders always show the same tick.
+A view server keeps a single time for all of its stores. It applies tick *t* only when every subscription with a ready snapshot has progress past *t*, and then it sends each client session all of that tick's changes as one update. This means the viewports of one client always agree. A table of orders and a total of those same orders will always show the same tick, so you'll never see a total that doesn't match the rows next to it.
 
-A subscription whose snapshot is not ready yet does not delay the time, and neither does a failed node. The workers finish every node of a tick before they start the next tick. So the subscriptions of a view server pass each tick at about the same moment.
+Two things don't hold the time back: a subscription whose snapshot isn't ready yet, and a failed node. In practice, the subscriptions of a view server pass each tick at about the same moment anyway, because the workers finish every node in a tick before they start the next one.
 
-## The path of a change
+## The Path of a Change
 
-Here is what happens to one new record, from the source to the screen:
+Let's put it all together and follow one new record from the source to the screen:
 
 ```mermaid
 flowchart TB
@@ -45,12 +45,11 @@ flowchart TB
     St -->|"Arrow rows"| K["Client"]
 ```
 
-
-1. A worker reads the record from its source part. The upsert source makes two diffs from it, which remove the old row and add the new row.
+1. A worker reads the record from its source part, and the upsert source turns it into two diffs: one removes the old row, and one adds the new row.
 2. In the same tick, the diffs flow through every view node that reads the source.
-3. The export of each subscribed node sends its diffs, and then its progress, to the view servers that subscribe.
-4. When progress from every worker group passes the tick, the view server applies the tick to its stores.
-5. The view server sends each session the diffs of the tick for all its viewports, as rows in the Arrow format.
-6. The client applies the diffs, and the screen shows the change.
+3. The export of each subscribed node sends its diffs, and then its progress, to the view servers that subscribe to it.
+4. Once progress from every worker group has passed the tick, the view server applies the tick to its stores.
+5. The view server sends each session the tick's diffs for all its viewports, as rows in the Arrow format.
+6. The client applies the diffs, and the change shows up on the screen.
 
-The view server encodes the rows of a change to Arrow once. Every viewport that shows the same change gets the same bytes, so a thousand clients on one page cost one encoding. Each batch has the key of each row in its first column, `__key`. A client uses the key to find the rows that a later diff removes or replaces. [The client protocol](../design/protocol.md) describes the messages.
+The view server encodes the rows of a change to Arrow only once, and every viewport that shows the same change gets the very same bytes. So a thousand clients looking at one page cost a single encoding. In each batch, the first column, `__key`, holds the key of each row, which is how a client finds the rows that a later diff removes or replaces. You'll find the details of the messages in [The Client Protocol](../design/protocol.md).

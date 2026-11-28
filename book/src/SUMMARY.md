@@ -5,26 +5,26 @@
 # Overview
 
 - [Features](./overview/features.md)
-- [The data model](./overview/data-model.md)
-- [Data patterns](./overview/data-patterns.md)
-- [Scale and data assumptions](./overview/scale.md)
+- [The Data Model](./overview/data-model.md)
+- [Data Patterns](./overview/data-patterns.md)
+- [Scale and Data Assumptions](./overview/scale.md)
 
-# Terms and concepts
+# Terms and Concepts
 
-- [Terms and concepts](./concepts/index.md)
-    - [Changes and time](./concepts/changes-and-time.md)
-    - [Nodes and the graph](./concepts/nodes.md)
-    - [Plans, parameters, and pages](./concepts/plans.md)
-    - [Roles and clusters](./concepts/roles.md)
-    - [Sessions and viewports](./concepts/sessions.md)
+- [Terms and Concepts](./concepts/index.md)
+    - [Changes and Time](./concepts/changes-and-time.md)
+    - [Nodes and the Graph](./concepts/nodes.md)
+    - [Plans, Parameters, and Pages](./concepts/plans.md)
+    - [Roles and Clusters](./concepts/roles.md)
+    - [Sessions and Viewports](./concepts/sessions.md)
 
 # Design
 
-- [Links between the roles](./design/links.md)
-- [The client protocol](./design/protocol.md)
-- [The demo](./demo.md)
+- [Links Between the Roles](./design/links.md)
+- [The Client Protocol](./design/protocol.md)
+- [The Demo](./demo.md)
 
 # Scope
 
-- [Known limits](./limits.md)
-- [Non-goals](./non-goals.md)
+- [Known Limits](./limits.md)
+- [Non-Goals](./non-goals.md)

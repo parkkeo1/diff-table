@@ -1,16 +1,16 @@
-# Scale and data assumptions
+# Scale and Data Assumptions
 
-We design diff-table for the scale in this chapter, and we test it with data of the same shape. These numbers are targets. The benchmarks check them.
+It's hard to make good design choices without knowing how big the problem is. This chapter sets out the scale we're designing diff-table for. We also test it with data of the same shape. Treat these numbers as targets: the benchmarks check them, but they aren't promises about every workload.
 
-## The size of a table
+## The Size of a Table
 
-One table can hold up to 10 billion cells, where a cell is one value of one column in one row. At 500 columns, that is 20 million rows. At 8 bytes for each cell, it is 80 GB of raw data. One cluster runs many tables at the same time, together with the views that transform, join, and aggregate them.
+One table can hold up to 10 billion cells, where a cell is one value of one column in one row. With 500 columns, that's 20 million rows. At 8 bytes a cell, it's 80 GB of raw data. And a cluster doesn't run just one table. It runs many of them at once, along with the views that transform, join, and aggregate them.
 
-A table of this size needs a cluster of many processes, or one large machine.
+A table that size needs either a cluster of many processes or one very large machine.
 
-## The shape of the data
+## The Shape of the Data
 
-Columns are not only numbers. Our test data uses this mix of columns:
+Real tables aren't only numbers, and a benchmark that pretends otherwise would flatter us. Our test data uses this mix of columns:
 
 | Share of columns | Type |
 |---|---|
@@ -24,25 +24,25 @@ About 10% of the values are null.
 
 ## Throughput
 
-An upsert source with 500 columns accepts 25 million cell writes each second. When append-only sources exist, they must meet the same target with tables of 25 and 100 columns.
+The target is for an upsert source with 500 columns to take 25 million cell writes per second. Once append-only sources exist, they'll need to meet the same target with tables of 25 and 100 columns.
 
-We measure these targets with the feed, so the numbers show diff-table alone. A source kind for an external system adds its own cost, such as the cost to decode messages.
+We measure throughput with the feed, so the numbers reflect diff-table alone. A source kind for an external system will add its own costs, like the time it takes to decode messages.
 
-The crate `diff-table-bench` in `apps/bench` measures them. Its `ingest` suite loads and updates a feed of a table with the column mix above, on one process or on worker groups over TCP. A phase ends when a client sees its last record, so the time covers the whole path to the client. Run it with `cargo bench -p diff-table-bench --bench ingest -- --help` to see its flags.
+The `diff-table-bench` crate in `apps/bench` runs these measurements. Its `ingest` suite loads and then updates a feed of a table with the column mix above, either in one process or across worker groups over TCP. A phase ends only when a client sees its last record, so the time covers the whole path from the source to the client. To see its flags, run `cargo bench -p diff-table-bench --bench ingest -- --help`.
 
 ## Latency
 
-diff-table works in ticks. Each cluster sets its tick interval, from 100 ms for low latency to 500 ms for more throughput. A change reaches a client after the tick that holds it ends, so the tick interval is the main part of the latency.
+diff-table works in ticks, and each cluster picks its tick interval. Shorter ticks, around 100 ms, give lower latency, and longer ones, up to 500 ms, give more throughput. A change reaches a client once the tick that holds it ends, so most of the latency you'll see is the tick interval.
 
-## A production target
+## A Production Target
 
-Beyond the first version, we design for this workload:
+Looking past the first version, here's the workload we're designing toward:
 
 - One wide table of events, with 1,000 columns.
-- 200,000 updates each second.
+- 200,000 updates every second.
 - About 50 million unique keys by the end of a day.
-- 100 distinct views at the same time. Each one is a user's own mix of filters, projections, aggregations, and sorts.
+- 100 different views running at once, each one a user's own mix of filters, projections, aggregations, and sorts.
 
-The busiest process of the cluster must use at most 32 CPUs and 64 GB of resident memory. Popular slices of the data, such as the events of one busy category, can be shared nodes that users choose by name. diff-table does not route a view to a shared node on its own.
+The busiest process in the cluster should use no more than 32 CPUs and 64 GB of resident memory. Popular slices of the data, like the events of one busy category, can be shared nodes that people pick by name. Note that diff-table won't route a view to a shared node by itself. Someone has to choose to build on it.
 
-We also want a slow view to have no effect on its table, or on the other views. The first version does not meet this goal. See [Known limits](../limits.md).
+We'd also like a slow view to have no effect on its table or on any other view. The first version doesn't meet this goal yet, and [Known Limits](../limits.md) explains why.
