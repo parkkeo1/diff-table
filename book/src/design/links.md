@@ -28,7 +28,7 @@ The coordinator is on two of the links, and it never handles rows. Rows go only 
 
 ### The control link
 
-A view server opens one **compute session** on its control link. The coordinator answers with the number of the session, the current generation, and the row address of each worker group.
+A view server opens one compute session on its control link. The coordinator answers with the number of the session, the current generation, and the row address of each worker group.
 
 In the session, the view server sends these requests:
 
@@ -56,7 +56,7 @@ The coordinator sends **commands** to the worker group that holds timely worker 
 
 The commands build a node, build an export, change the bindings of a node, drop a node or an export, and end a compute session. The reports tell the coordinator when a node or an export is ready and when a node fails. They also give the cost of each node and the end of each tick.
 
-Every worker group also uses its cluster link for **dictionary requests**. A worker that meets a new string asks the coordinator for its ID. A worker that meets an unknown ID asks for its string. Each request has a number, so the answers can come in any order. Each worker keeps the answers in a local cache, so it asks once for each string.
+Every worker group also uses its cluster link for **dictionary requests**. A worker that meets a new string asks the coordinator for its ID. A worker that meets an unknown ID asks for its string. Each request has a number, so the answers can come in any order. Each worker group keeps the answers in a cache that its workers share, so the group asks once for each string.
 
 ### The row link
 
@@ -95,9 +95,9 @@ sequenceDiagram
 
 1. The view server opens its compute session, and then it opens a row link to each worker group.
 2. The view server sends a subscribe request to the coordinator.
-3. The coordinator sends a command to build an **export** for that session. Every worker builds its part of the export.
+3. The coordinator sends a command to build an export for that session. Every worker builds its part of the export.
 4. Each worker reads its share of the node's arrangement. It sends the current rows, and then the changes of each tick, to its worker group's row link for the session.
-5. Each worker group sends progress for the node when every one of its workers passes a time.
+5. Each worker group sends progress for the export when every one of its workers passes a time.
 6. The view server applies the changes before time *t* when every worker group sends progress past *t*.
 
 The first progress message past the start of the export completes the snapshot. After that, each progress message completes one or more ticks.
@@ -106,11 +106,11 @@ A row uses dictionary IDs, and the view server needs their text to show the row.
 
 ## The outbox
 
-A worker must never wait for a view server, because one slow view server would then slow the whole cluster. So each row link has an **outbox** in the worker group. Workers give their batches to the outbox, and the outbox sends them as fast as the view server reads them.
+A worker must never wait for a view server, because one slow view server would then slow the whole cluster. So each row link has an outbox in the worker group. Workers give their batches to the outbox, and the outbox sends them as fast as the view server reads them.
 
 When the view server reads slowly, changes wait in the outbox, and the outbox merges them:
 
-- It adds together the diffs of the same key, row, and time. It drops a change whose diffs add to zero.
+- It sums the diffs of the same key, row, and time. It drops a change whose diffs add to zero.
 - It keeps only the latest progress of each export.
 - It keeps the strings, and it sends them before the rows.
 
@@ -132,13 +132,13 @@ flowchart LR
     TB -->|"row link"| VB["View server B"]
 ```
 
-Each worker group has one **row sender**, which owns the outboxes of its row links. A worker sends its batches to the row sender on a channel with no limit, so it never waits. Each worker sends its rows before its progress on that channel. So when every worker of the group passes a time, the rows of every worker are already in the outbox, and the row sender can add the progress of the group. The row sender also adds the strings of new dictionary IDs before the rows that use them.
+Each worker group has one **row sender**, which owns the outboxes of its row links. A worker sends its batches to the row sender on a channel with no limit, so it never waits. Each worker sends its rows before its progress on that channel. So when every worker of the group passes a time, the rows of every worker are already in the outbox. Then the row sender can add the progress of the group. The row sender also adds the strings of new dictionary IDs before the rows that use them.
 
 A writer thread for each row link takes the messages from its outbox and sends them on the link. The link has a limit, so a send waits while the view server reads slowly, and the messages wait in the outbox. Each thread waits only for its own events, such as a new message, room on the link, or the end of the session. Nothing checks on a timer.
 
 ## Bindings in exports
 
-A cluster binding ID has the compute session in its high 32 bits, and the view server's own ID for the binding in its low 32 bits. The key of each row of a bound node starts with its binding ID. So the rows of one session are next to each other in key order, and an export with the scope `Bindings` finds them with one seek. It changes no key. The view server takes the low 32 bits to find its own binding.
+A cluster binding ID has the compute session in its high 32 bits, and the view server's own ID for the binding in its low 32 bits. The key of each row of a bound node starts with its binding ID. So the rows of one session are next to each other in key order. An export with the scope `Bindings` finds them with one seek. It changes no key. The view server takes the low 32 bits to find its own binding.
 
 ## Failures
 
@@ -167,7 +167,7 @@ Every process of a cluster runs the same build. So the transport does not need a
 1. The number of changes.
 2. The time of each change, as 8-byte integers.
 3. The diff of each change, as 8-byte integers.
-4. The offsets into the data, as 4-byte integers. They give the start of each key and of each row, and the end of the data, so a batch of *n* changes has 2*n* + 1 offsets.
+4. The offsets into the data, as 4-byte integers. They give the start of each key and of each row, and the end of the data. So a batch of *n* changes has 2*n* + 1 offsets.
 5. The data: all the keys and rows, one after another.
 
 Keys and rows are already bytes in the [row format](../overview/data-model.md), so a worker encodes a batch with copies only. The receiver keeps the frame as one buffer, and it reads each key and row as a slice of that buffer. So it allocates nothing for each row. The fixed widths of the times, diffs, and offsets let a reader find change *i* without a walk over the changes before it.
@@ -192,6 +192,6 @@ For each generation, these things happen:
 3. A connection for an earlier generation closes. A connection for a later generation waits until its group starts that generation.
 4. When a group has a connection to every other group, it starts its workers on those sockets.
 
-Every worker group has the same number of workers. So the workers of group *i* are the timely workers from *i* × *w* to (*i* + 1) × *w* − 1, where *w* is the number of workers in each group.
+Every worker group has the same number of workers. Let *w* be the number of workers in each group. Then group *i* has the timely workers from *i* × *w* to (*i* + 1) × *w* − 1.
 
 If a worker group stops or loses its network, timely in the other groups cannot continue. Their workers stop with an error, and each group tells the coordinator that its workers stopped. The coordinator ends the generation, and it starts the next one when every group is a member again.

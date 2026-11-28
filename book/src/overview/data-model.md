@@ -8,7 +8,7 @@ A **table** is a set of rows with the same columns. Each row has a **key**, and 
 
 ## Changes
 
-Tables change through diffs. A **diff** adds one row to a table, or removes one row, at a given time. To update the row of a key, diff-table removes the old row and adds the new row in the same tick. So every change is a list of additions and removals. The diffs of one tick add together, so their order inside the tick does not matter. [Changes and time](../concepts/changes-and-time.md) explains diffs in more detail.
+Tables change through diffs. A **diff** adds one row to a table, or removes one row, at a given time. To update the row of a key, diff-table removes the old row and adds the new row in the same tick. So every change is a list of additions and removals. The diffs of one tick sum, so their order inside the tick does not matter. [Changes and time](../concepts/changes-and-time.md) explains diffs in more detail.
 
 ## Column types
 
@@ -33,13 +33,13 @@ The first version stores lists and maps, and sends them to clients, but it has f
 
 ## Strings and dictionaries
 
-Many string columns hold only a few distinct values, such as a category or a region. diff-table stores the values of such a column in a **dictionary**, and each row holds a 4-byte ID in place of the text. A dictionary only grows, and an ID never changes while the cluster runs. Every process of a cluster gives the same ID to the same string. So a group or a join on a string column works the same on every worker.
+Many string columns hold only a few distinct values, such as a category or a region. diff-table stores the values of such a column in a **dictionary**, and each row holds a small integer ID in place of the text. A dictionary only grows, and an ID never changes while the cluster runs. Every process of a cluster gives the same ID to the same string. So a group or a join on a string column works the same on every worker.
 
 A string column with many distinct values, such as a record ID or a note, stores its text in the row.
 
 ## The row format
 
-diff-table stores keys and rows as bytes in its own **row format**. A float takes 8 bytes. An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space. A dictionary string takes its ID, and other strings take a length and their bytes. A list or a map takes a count, a bitmap of its nulls, and its elements, and lists and maps can hold other lists and maps.
+diff-table stores keys and rows as bytes in its own **row format**. A float takes 8 bytes. An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space. A dictionary string takes its ID as a variable-length integer, and other strings take a length and their bytes. A list or a map takes a count, a bitmap of its nulls, and its elements. Lists and maps can hold other lists and maps.
 
 Each row starts with a bitmap that has one bit for each column, so a null costs one bit and no value. A row does not store an offset for each column. A row of more than 32 columns stores the offset of each block of 32 columns. So a reader finds any column after at most 31 values.
 

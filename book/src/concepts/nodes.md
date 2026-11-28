@@ -60,11 +60,11 @@ Every source kind keeps the same **source contract**:
 - All the records of one key reach the same worker, in order.
 - A read takes what is ready and returns. It never waits for more data, because a tick ends only when every worker finishes it.
 
-The source kinds of the first version are **upsert sources**. An upsert source keeps the latest row of each key, and it turns each record into diffs against that row.
+The source kinds of the first version are upsert sources. An upsert source keeps the latest row of each key, and it makes diffs from each record and that row.
 
 ## The catalog and published names
 
-The **catalog** lists the nodes that users can read, with the schema of each one. Every base node is in the catalog, under its name. You add a view node to the catalog when you give it a **published name**. A plan can then read the node by that name, and the node stays in place even when no session uses it. A plan that only reads a node by its name is that node, so a client finds a base node or a published node by defining such a plan.
+The **catalog** lists the nodes that users can read, with the schema of each one. Every base node is in the catalog, under its name. You add a view node to the catalog when you give it a **published name**. A plan can then read the node by that name, and the node stays in place even when no session uses it. A plan that only reads a node by its name is that node. So a client finds a base node or a published node with such a plan.
 
 When two plans differ only in their names or the names and default values of their parameters, the coordinator runs one node for both. We call this **plan reuse**.
 

@@ -4,7 +4,7 @@ Clients talk to a view server with [ConnectRPC], so the protocol works over HTTP
 
 ## The crates
 
-Three crates make up the protocol:
+The protocol has three crates:
 
 - `diff-table-api` holds the `.proto` files in its folder `diff_table/v1`, and the Rust code that the build generates from them. Clients in other languages generate their code from the same files.
 - `diff-table-server` serves the protocol for one view server. It gives your application an axum router, and your application owns the listener, the runtime, and any other routes.

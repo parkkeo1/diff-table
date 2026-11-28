@@ -4,7 +4,7 @@ Here is what diff-table does. Later chapters explain each feature in more detail
 
 ## Live views
 
-A **view** is a table that diff-table computes from other tables. When an input table changes, diff-table updates the view by the change alone. It does not compute the whole view again. A client that watches a view first gets a **snapshot** of all its rows, and then a **diff** for each change.
+A **view** is a table that diff-table computes from other tables. When an input table changes, diff-table updates the view by the change alone. It does not compute the whole view again. A client that watches a view first gets a snapshot of all its rows, and then a diff for each change.
 
 ## Transformations
 
@@ -20,24 +20,24 @@ Expressions include arithmetic, comparisons, logic, null handling, conditions, c
 
 ## A graph of shared nodes
 
-Each source table and each view is a **node**, and the nodes form a graph. A view can read any other node, so diff-table does the work that many views need only once. You can add views and remove them while diff-table runs. When two plans are the same except for their names, diff-table runs one node for both.
+Each source table and each view is a node, and the nodes form a graph. A view can read any other node, so diff-table does the work that many views need only once. You can add views and remove them while diff-table runs. When two plans are the same except for their names, diff-table runs one node for both.
 
-You can publish a node under a name. Other users then find it in the **catalog** and build their own views on top of it.
+You can publish a node under a name. Other users then find it in the catalog and build their own views on top of it.
 
 ## Parameters and pages
 
-A plan can have **parameters**, such as a filter value or a page offset, that each viewer chooses. diff-table computes the rows for every set of values in one dataflow, and it shares the rows of the input between them. So a thousand viewers who page through the same view do not make a thousand copies of it.
+A plan can have parameters, such as a filter value or a page offset, that each viewer chooses. diff-table computes the rows for every set of values in one dataflow, and it shares the rows of the input between them. So a thousand viewers who read pages of the same view do not make a thousand copies of it.
 
 ## Subscriptions
 
-A client opens a **session** with a view server, and it opens a **viewport** for each view that it shows. A viewport gets a snapshot, and then the diffs of each tick. Each tick reaches all the viewports of a session at once, so the views on one screen always agree.
+A client opens a **session** with a view server, and it opens a viewport for each view that it shows. A viewport gets a snapshot, and then the diffs of each tick. Each tick reaches all the viewports of a session at once, so the views on one screen always agree.
 
 ## Sources
 
-A **source node** brings data into the graph. You connect diff-table to your data in one of two ways:
+A source node brings data into the graph. You connect diff-table to your data in one of two ways:
 
-- Push rows into a **feed** from your own code, for example from a consumer of a message queue.
-- Implement a **source kind**, which tells diff-table how to read the data itself.
+- Push rows into a feed from your own code, for example from a consumer of a message queue.
+- Implement a source kind, which tells diff-table how to read the data itself.
 
 diff-table ships no connector for a particular system. Every source kind keeps the same contract, so the rest of the graph does not depend on where data comes from.
 
@@ -47,7 +47,7 @@ An application can also define dataflows in Rust, with the operators of timely a
 
 ## One process or many
 
-diff-table runs in one process, or as a **cluster** of many processes. Both use the same API. In both cases, all the workers of a cluster form one timely computation, so a view can read and combine data from every worker.
+diff-table runs in one process, or as a cluster of many processes. Both use the same API. In both cases, all the workers of a cluster form one timely computation, so a view can read and combine data from every worker.
 
 A cluster has three roles. The **coordinator** manages the graph. **Worker groups** run the computation. **View servers** serve clients, and you can run more of them for more clients.
 

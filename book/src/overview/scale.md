@@ -24,7 +24,7 @@ About 10% of the values are null.
 
 ## Throughput
 
-An upsert source with 500 columns takes in 25 million cell writes each second. When append-only sources exist, they must meet the same target with tables of 25 and 100 columns.
+An upsert source with 500 columns accepts 25 million cell writes each second. When append-only sources exist, they must meet the same target with tables of 25 and 100 columns.
 
 We measure these targets with the feed, so the numbers show diff-table alone. A source kind for an external system adds its own cost, such as the cost to decode messages.
 

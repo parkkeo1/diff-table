@@ -30,7 +30,7 @@ diff-table view-server --listen 127.0.0.1:8080
 diff-table dashboard --url http://127.0.0.1:8080
 ```
 
-Each command has `--help`, which lists its flags and their defaults. These commands make this cluster. The labels give the default ports:
+Each command has `--help`, which lists its flags and their defaults. These commands make this cluster. The labels give the ports of these commands:
 
 ```mermaid
 flowchart TB
@@ -53,7 +53,7 @@ On many machines, bind each listener to an interface that the other machines can
 
 The dashboard defines four views:
 
-1. **Risk by symbol.** A lookup join of each order to the greeks of its contract, and then the net delta and vega of the fills of each symbol.
-2. **Exchanges.** The orders, the fill rate, and the cancels of each exchange.
-3. **Latest fills.** The newest fills, with the mark and the delta of each contract.
-4. **Largest resting limit orders.** The open limit orders with the most premium left to fill.
+1. **Risk by symbol** joins each order to the greeks of its contract. It shows the net delta and vega of the fills of each symbol.
+2. **Exchanges** shows the orders, the fill rate, and the cancels of each exchange.
+3. **Latest fills** shows the newest fills, with the mark and the delta of each contract.
+4. **Largest resting limit orders** shows the open limit orders with the most premium left to fill.

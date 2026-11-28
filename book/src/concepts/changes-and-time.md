@@ -4,9 +4,9 @@ This chapter explains how diff-table describes a change and how it groups change
 
 ## Diffs
 
-Tables change through diffs. A **diff** adds or removes one row at a given time, and we write it as `((key, row), time, ±1)`. A `+1` adds the row, and a `-1` removes it. To update the row of a key, diff-table sends two diffs at the same time. One removes the old row, and one adds the new row.
+Tables change through diffs. A diff adds or removes one row at a given time, and we write it as `((key, row), time, ±1)`. A `+1` adds the row, and a `-1` removes it. To update the row of a key, diff-table sends two diffs at the same time. One removes the old row, and one adds the new row.
 
-This is the model of differential dataflow, which calls these updates. It has a useful property: you can add diffs together. Two diffs that add and remove the same row at the same time cancel each other. So diff-table can merge the diffs that wait, and send less.
+This is the model of differential dataflow, which calls these updates. It has a useful property: you can sum diffs. Two diffs that add and remove the same row at the same time cancel each other. So diff-table can merge the diffs that wait, and send less.
 
 ## Ticks
 

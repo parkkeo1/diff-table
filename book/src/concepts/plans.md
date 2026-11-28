@@ -47,7 +47,7 @@ A **binding** is one set of values for the parameters of a node. A node computes
 
 ## Pages
 
-A **page** is a range of rows from a sorted table, such as the newest 500 events. Each row of a page uses its sort key as its key, and the sort key ends with the key of the row, so it is unique. So when a new row reaches the top of the page, the page changes by one addition and one removal. It does not send a new list of rows.
+A **page** is a range of rows from a sorted table, such as the newest 500 events. Each row of a page uses its sort key as its key. The sort key ends with the key of the row, so it is unique. So when a new row reaches the top of the page, the page changes by one addition and one removal. It does not send a new list of rows.
 
 A page works in two stages. Each worker keeps the top rows of the rows that it holds. Then one worker merges those rows into the page. Different views merge their pages on different workers, so the work spreads across the cluster.
 

@@ -6,7 +6,7 @@ Live data comes in a few common shapes. This chapter describes the shapes that d
 
 Many sources send the latest version of a record each time it changes, such as an order that moves from open to filled. Each record has a unique key, and each message holds the full row: all the columns, changed and unchanged. A new message for a key replaces the row of that key, and a delete removes it.
 
-An **upsert source** handles this pattern. It keeps the latest row of each key, and it turns each message into diffs against that row. Its table holds one row for each live key, so its size depends on the number of keys, not on the number of messages.
+An **upsert source** handles this pattern. It keeps the latest row of each key, and it makes diffs from each message and that row. Its table holds one row for each live key, so its size depends on the number of keys, not on the number of messages.
 
 The source must deliver all the messages of one key in order. A message system that keeps the messages of one key in one partition does this.
 

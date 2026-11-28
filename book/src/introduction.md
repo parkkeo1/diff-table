@@ -2,7 +2,7 @@
 
 diff-table is a Rust library for live, ticking tables. You define views over tables of data, and diff-table keeps each view up to date while the data changes. A client that watches a view gets all of its rows once, and after that it gets only the rows that change.
 
-diff-table is built on [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental work: when an input changes, it computes only the change to each output, not the whole output again. diff-table adds the parts that an application needs around that core:
+diff-table uses [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental work: when an input changes, it computes only the change to each output, not the whole output again. diff-table adds the parts that an application needs around that core:
 
 - Tables with typed columns, in a compact row format.
 - Views that you build from plans in the style of [Polars], and that you add and remove while the system runs.
