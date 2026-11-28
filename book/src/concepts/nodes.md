@@ -50,7 +50,7 @@ Let's follow what happens when a session defines a view:
 
 1. The coordinator checks the plan against the catalog: inputs, columns, and the type of every expression. The checker also works out which columns can be null.
 2. It computes the plan's _plan key_, which leaves out the view's name and the names and defaults of its parameters. If a node with the same key exists, the session gets that node.
-3. Otherwise, it sends a command to build the node, and every worker compiles the plan into differential dataflow operators and builds it.
+3. Otherwise, it sends a command to build the node, and every worker builds the plan as a dataflow of differential dataflow operators.
 
 Step 2 is where plan reuse comes from.
 

@@ -34,7 +34,7 @@ When the coordinator gets a plan, it checks the plan against the catalog before 
 Error { request: Some(1), viewport: None, message: "group_by.aggs[0]: unknown column \"sise\"" }
 ```
 
-The message starts with the path to the bad part of the plan, here the first aggregation of the `group_by`. A plan that passes the check is compiled into differential dataflow operators on every worker.
+The message starts with the path to the bad part of the plan, here the first aggregation of the `group_by`. Once a plan passes the check, every worker builds it as a dataflow of differential dataflow operators.
 
 ## Operations
 
