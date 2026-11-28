@@ -2,13 +2,13 @@
 
 Clients watch views through a _view server_. Each client opens a _session_, defines the views it wants, and opens a _viewport_ on each one, which first gets a snapshot of all its rows and then a diff for each tick that changes them.
 
-There are three ways to be a client:
+A client can connect in three ways:
 
-- **In the same process**, with `LocalClient`. This is what the [Quick Start](../start/quick-start.md) uses.
+- **In the same process**, with `LocalClient`. This is what we used in the [Quick Start](../start/quick-start.md).
 - **Over HTTP from Rust**, with the `diff-table-client` crate.
 - **Over HTTP from any language**, with code generated from the protocol's `.proto` files.
 
-All three send the same requests and get the same events.
+All three send the same requests and get the same events, so let's look at those first.
 
 ## Requests
 
@@ -21,7 +21,7 @@ All three send the same requests and get the same events.
 | `Set` | Changes the parameter values of a viewport. |
 | `Close` | Closes a viewport. |
 
-Answers don't come back from the request itself. Instead, they arrive later as events on the session, in order with everything else, and `List` and `Define` carry a request number that you pick so you can match the answer to the request. Because everything shares one ordered stream, a client that defines a node and then opens a viewport sees `Defined` before the viewport's first rows.
+Answers don't come back from the request itself. Instead, they arrive later as events on the session, in order with everything else, and `List` and `Define` carry a request number that we pick, so we can match the answer to the request. Because everything shares one ordered stream, a client that defines a node and then opens a viewport sees `Defined` before the viewport's first rows.
 
 ## Events
 
@@ -41,13 +41,13 @@ The view server sends changes, not whole tables, so each client keeps its own co
 - A **snapshot** replaces all the rows.
 - A **diff** removes some keys, then adds or replaces some rows.
 
-Apply all the changes of one tick together. The view server moves every viewport of a session to each tick at the same moment, but a client that applied them one at a time could still show two viewports at different ticks for a moment.
+We should apply all the changes of one tick together. The view server moves every viewport of a session to each tick at the same moment, but a client that applied them one at a time could still show two viewports at different ticks for a moment.
 
 When a viewport's parameters change, it keeps its old rows until the new ones are ready, then gets only the difference. The exception is when the same tick also changed the old rows, in which case it gets a new snapshot instead.
 
 ## Serving HTTP
 
-The `diff-table-server` crate serves the protocol for one view server over [ConnectRPC], which works over HTTP/1.1, HTTP/2, and in browsers. It gives you an axum router, and your application owns the runtime, the listener, and any other routes:
+To reach clients outside the process, we serve the protocol with the `diff-table-server` crate. It uses [ConnectRPC], which works over HTTP/1.1, HTTP/2, and in browsers, and it gives us an axum router, so our application owns the runtime, the listener, and any other routes:
 
 ```rust,no_run
 # async fn run(cluster: diff_table::LocalCluster) -> std::io::Result<()> {
@@ -59,11 +59,11 @@ axum::serve(listener, server.router()).await
 # }
 ```
 
-Here, `cluster.clients()` is the handle that opens sessions on the view server, and the second argument to `Server::new` is the address clients use to reach it. Each client learns that address when it opens a session and sends its later requests there, which lets a load balancer spread new sessions across many view servers without sticky routing.
+Here, we pass `cluster.clients()`, the handle that opens sessions on the view server, and the second argument to `Server::new` is the address clients use to reach it. Each client learns that address when it opens a session and sends its later requests there, which lets a load balancer spread new sessions across many view servers without sticky routing.
 
 ## The Rust Client
 
-The `diff-table-client` crate connects over HTTP. `connect` returns a `Client` that sends requests and an `Events` stream, which you can use from different tasks:
+On the other end, the `diff-table-client` crate connects over HTTP. Its `connect` function returns a `Client` that sends requests and an `Events` stream, which we can use from different tasks. This loop defines a view, opens a viewport once the answer arrives, and then reads its rows:
 
 ```rust,no_run
 # async fn run() -> Result<(), diff_table_client::Error> {
@@ -89,9 +89,9 @@ while let Some(event) = events.next().await? {
 # }
 ```
 
-Unlike `LocalClient`, this client's methods return a `RequestId` for `define` and `list`, and the answer carries the same ID. Over HTTP, an update arrives as one `Change` event per viewport followed by a `Tick`, and each change holds Arrow IPC streams that `rows_batch` and `removed_batch` decode. The session closes when you drop `Events`.
+Unlike `LocalClient`, this client's methods return a `RequestId` for `define` and `list`, and the answer carries the same ID. Over HTTP, an update arrives as one `Change` event per viewport followed by a `Tick`, and each change holds Arrow IPC streams that `rows_batch` and `removed_batch` decode. The session closes when we drop `Events`.
 
-`connect` uses plain HTTP. For TLS, pass an HTTP client that has it set up to `connect_with`.
+`connect` uses plain HTTP. For TLS, we pass an HTTP client that has it set up to `connect_with`.
 
 ## Other Languages
 

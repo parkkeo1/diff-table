@@ -1,6 +1,6 @@
 # Faults
 
-This page covers what happens when something goes wrong, and what your clients see. diff-table tries to keep each fault to the part that caused it: a failed view fails alone, a slow client loses only its own session, and a slow view server has to start its session over. A lost worker group is the exception, since it restarts the whole computation.
+In this chapter, we'll look at what happens when something goes wrong, and at what our clients see. diff-table tries to keep each fault to the part that caused it: a failed view fails alone, a slow client loses only its own session, and a slow view server has to start its session over. A lost worker group is the exception, since it restarts the whole computation.
 
 ## Failed Views
 
@@ -11,7 +11,7 @@ If a view's code panics on a worker, that view stops and the worker reports it. 
 
 ## Slow Views
 
-A tick ends only when every view has caught up, which means one expensive view makes ticks longer for every view on the same workers. diff-table can't isolate views from each other yet. Until it can, you should:
+A tick ends only when every view has caught up, which means one expensive view makes ticks longer for every view on the same workers. diff-table can't isolate views from each other yet. Until it can, we should:
 
 - Use the [cost measures](./observability.md#view-costs) to find the slow view.
 - Remove it, or move expensive views to a cluster of their own.
@@ -20,7 +20,7 @@ A tick ends only when every view has caught up, which means one expensive view m
 
 Workers never wait for a view server, because one slow view server would then slow the whole cluster. Instead, rows bound for each view server wait in an _outbox_ in the worker group, which merges them as they wait: diffs to the same row add up, and only the latest progress is kept. A backlog therefore grows with the number of rows a view server watches, not with the number of changes.
 
-If an outbox grows past its limit anyway, the worker group drops that view server's connection. The view server then reconnects, and its clients get fresh snapshots. Set the limit with `OutboxConfig::limit` in `LocalConfig::outbox` or `WorkerGroupConfig::outbox`. The default is 256 MiB.
+If an outbox grows past its limit anyway, the worker group drops that view server's connection. The view server then reconnects, and its clients get fresh snapshots. We set the limit with `OutboxConfig::limit` in `LocalConfig::outbox` or `WorkerGroupConfig::outbox`. The default is 256 MiB.
 
 ## Slow Clients
 

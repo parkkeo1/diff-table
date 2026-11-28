@@ -1,12 +1,12 @@
 # Views
 
-Views are the tables that diff-table computes from other tables and keeps up to date as their inputs change. You describe each view with a _plan_, and a client asks for it with a `Define` request. This page covers what a plan can say, and how one view can serve many viewers who each want something slightly different.
+Views are the tables that diff-table computes from other tables and keeps up to date as their inputs change. We describe each view with a _plan_, and a client asks for it with a `Define` request. In this chapter, we'll look at what a plan can say, and at how one view can serve many viewers who each want something slightly different.
 
 ## Plans
 
-In Rust, you build a plan with functions in the style of [Polars], such as `source`, `col`, `filter`, and `group_by`. Clients in other languages send the same plan as protobuf messages (see [The Client Protocol](../reference/protocol.md)).
+In Rust, we build a plan with functions in the style of [Polars], such as `source`, `col`, `filter`, and `group_by`. Clients in other languages send the same plan as protobuf messages (see [The Client Protocol](../reference/protocol.md)).
 
-This plan finds the symbols with the largest total order size. Each viewer picks the smallest order that counts and how many symbols to show:
+Let's start with an example. This plan finds the symbols with the largest total order size, and lets each viewer pick the smallest order that counts and how many symbols to show:
 
 ```rust
 use diff_table::data::DataType;
@@ -26,7 +26,7 @@ let view = Plan::new(
 # assert_eq!(view.params.len(), 2);
 ```
 
-The plan reads `orders`, keeps the orders whose `size` is at least the viewer's `min_size`, and adds up the sizes for each `symbol`. Then it sorts the totals from largest to smallest and keeps the first `limit` rows. The two `with_param` calls declare the parameters, each with a type and a default, which we'll come back to in [Parameters](#parameters).
+Our plan reads `orders`, keeps the orders whose `size` is at least the viewer's `min_size`, and adds up the sizes for each `symbol`. Then it sorts the totals from largest to smallest and keeps the first `limit` rows. The two `with_param` calls declare the parameters, each with a type and a default, which we'll come back to in [Parameters](#parameters).
 
 When the coordinator gets a plan, it checks the plan against the catalog before any worker builds it. Every input and column has to exist, and every expression has to have a valid type. If we misspell `size` as `sise`, the client gets this event instead of an answer:
 
@@ -38,7 +38,7 @@ The message starts with the path to the bad part of the plan, here the first agg
 
 ## Operations
 
-A plan can use these operations:
+Plans can use these operations:
 
 - **Projection:** `select`, `with_columns`, `drop`, and `rename`.
 - **Filters:** `filter` keeps the rows that match a predicate.
@@ -63,7 +63,7 @@ The checker works out exactly which columns can be null, and the schema of a vie
 
 ## Joins
 
-Plans can join two tables, but only in one way so far. In a _lookup join_, each row of the first table looks up at most one row of the second, by that table's key:
+Plans can join two tables, but only in one way so far. In a _lookup join_, each row of the first table looks up at most one row of the second, by that table's key. Here's how we'd give each order the quote of its contract:
 
 ```rust
 use diff_table::plan::{JoinHow, source};
@@ -72,13 +72,13 @@ use diff_table::plan::{JoinHow, source};
 let priced = source("orders").join(source("quotes"), "contract", JoinHow::Left);
 ```
 
-Here, each order takes the value of its `contract` column and finds the row of `quotes` with that key. Because `quotes` has at most one row per key, the output has exactly one row per order and keeps the key of `orders`. `JoinHow::Left` keeps the orders that find no quote, with nulls in the columns from `quotes`, while `JoinHow::Inner` drops them. General joins, where a row can match many rows, aren't supported yet.
+Here, we join on the `contract` column, so each order takes its contract and finds the row of `quotes` with that key. Because `quotes` has at most one row per key, the output has exactly one row per order and keeps the key of `orders`. `JoinHow::Left` keeps the orders that find no quote, with nulls in the columns from `quotes`, while `JoinHow::Inner` drops them. General joins, where a row can match many rows, aren't supported yet.
 
 ## Parameters
 
-Two people looking at the same view often want different things from it: one cares about orders of 50 or more, another wants to see the top 20 symbols instead of 10. Rather than defining a separate view for each person, a plan can leave those values open as _parameters_, such as `min_size` and `limit` above. Each parameter has a name, a type, and a default, and it can be null only if its default is null.
+Two people looking at the same view often want different things from it: one cares about orders of 50 or more, another wants to see the top 20 symbols instead of 10. Rather than defining a separate view for each person, we can leave those values open as _parameters_, as we did with `min_size` and `limit` above. Each parameter has a name, a type, and a default, and it can be null only if its default is null.
 
-A client sets parameters when it opens a viewport, and changes them later with `Set`:
+A client sets parameters when it opens a viewport, and changes them later with `Set`. Let's open a viewport on our view and then show more symbols:
 
 ```rust
 # use diff_table::LocalClient;
@@ -96,13 +96,15 @@ client.send(ClientRequest::Set { viewport, params: vec![("limit".into(), Literal
 # }
 ```
 
-This viewport opens with `min_size` set to 50 and `limit` left at its default of 10. The `Set` then changes `limit` to 20 and leaves `min_size` alone. Note that the viewport doesn't go blank while the new rows are computed: it keeps its old rows until the new ones are ready, and then gets only the difference between the two.
+We open the viewport with `min_size` set to 50 and `limit` left at its default of 10. The `Set` then changes `limit` to 20 and leaves `min_size` alone.
+
+Note that the viewport doesn't go blank while the new rows are computed: it keeps its old rows until the new ones are ready, and then gets only the difference between the two.
 
 Each distinct set of values is a _binding_ of the node. All the bindings of a node run in one dataflow and read the same input rows, so a thousand viewers with different values don't cost a thousand copies of the view, and viewers who pick the same values share one binding.
 
 ## Pages
 
-Sorted views are often too long to send whole, so a plan can show a range of rows instead, called a _page_. Use `slice` with parameters to let each viewer scroll:
+Sorted views are often too long to send whole, so a plan can show a range of rows instead, called a _page_. If we give `slice` parameters, each viewer can scroll on their own:
 
 ```rust
 use diff_table::data::DataType;
@@ -117,11 +119,11 @@ let newest = Plan::new(
 # assert_eq!(newest.params.len(), 2);
 ```
 
-Each viewer starts at the 500 newest orders and can move `offset` to scroll. The key of each row in a page is its sort key followed by the row's own key, which keeps it unique even when two rows sort the same. Because rows are keyed by where they sort rather than by their position, a new order at the top of the page changes it by one addition and one removal, not by shifting every row down.
+With these defaults, each viewer starts at the 500 newest orders and can move `offset` to scroll. The key of each row in a page is its sort key followed by the row's own key, which keeps it unique even when two rows sort the same. Because rows are keyed by where they sort rather than by their position, a new order at the top of the page changes it by one addition and one removal, not by shifting every row down.
 
 ## Publishing
 
-By default, a view belongs to the session that defined it, and nobody else can find it. To share it, give it a name in the `Define` request:
+So far, each view we've defined belongs to the session that defined it, and nobody else can find it. To share one, we give it a name in the `Define` request:
 
 ```rust
 # use diff_table::LocalClient;
@@ -133,13 +135,15 @@ client.send(ClientRequest::Define { request: 2, plan, name: Some("big_orders".in
 # }
 ```
 
-The view now shows up in the _catalog_, which a client reads with a `List` request, and other plans can read it with `source("big_orders")`. That's how many views build on work that's done once. A published view keeps running even when no session uses it, since other plans can read it by name at any time.
+Our view now shows up in the _catalog_, which a client reads with a `List` request, and other plans can read it with `source("big_orders")`. That's how many views build on work that's done once. A published view keeps running even when no session uses it, since other plans can read it by name at any time.
 
-To watch a source or a published view as it is, a client defines the plan `source("name")`. A plan that only reads a node by name is that node, so no new work starts.
+To watch a source or a published view as it is, we define the plan `source("name")`. A plan that only reads a node by name is that node, so no new work starts.
 
 ## Sharing and Removal
 
-Two plans that differ only in their view name, or in the names and defaults of their parameters, compute the same rows. The coordinator notices this and runs one node for both, which we call _plan reuse_. In practice, it means two clients that build the same view by hand share it without knowing about each other.
+Two plans that differ only in their view name, or in the names and defaults of their parameters, compute the same rows. The coordinator notices this and runs one node for both, which we call _plan reuse_.
+
+In practice, plan reuse means two clients that build the same view by hand share it without knowing about each other.
 
 When a client is done with a view, it sends `Release`. The coordinator removes the view once no session holds it, no other node reads it, and it has no published name.
 

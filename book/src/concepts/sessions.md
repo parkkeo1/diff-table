@@ -1,6 +1,6 @@
 # Sessions and Viewports
 
-This page follows rows out of the workers and onto a client's screen. Two kinds of session carry them: view servers get rows through _compute sessions_ with the cluster, and clients get rows through _client sessions_ with a view server.
+In this chapter, we'll follow rows out of the workers and onto a client's screen. Two kinds of session carry them: view servers get rows through _compute sessions_ with the cluster, and clients get rows through _client sessions_ with a view server.
 
 ```mermaid
 flowchart LR
@@ -20,17 +20,19 @@ Exports send rows over their worker group's connection to the view server, throu
 
 ## Stores
 
-On the client side, each viewport shows one node with the parameter values the client chose. Viewports with the same values share a binding, and for each binding the view server keeps the current rows in a _store_. When a viewport opens, it gets a snapshot from its store, then a diff for each tick, which means a viewport whose values another viewport already uses doesn't ask the workers for anything.
+On the client side, each viewport shows one node with the parameter values the client chose. Viewports with the same values share a binding, and for each binding the view server keeps the current rows in a _store_. When a viewport opens, it gets a snapshot from its store, then a diff for each tick,
+
+A viewport whose values another viewport already uses doesn't ask the workers for anything.
 
 ## One Time per View Server
 
-Rather than keep a time for each store, a view server keeps one time for all of them. It applies tick *t* only when every subscription with a ready snapshot has progress past *t*, and then sends each client session all of that tick's changes as one update. That way all the viewports of one client show the same tick, such as a table of orders and a total of those orders.
+Rather than keep a time for each store, we have each view server keep one time for all of them. It applies tick *t* only when every subscription with a ready snapshot has progress past *t*, and then sends each client session all of that tick's changes as one update. That way all the viewports of one client show the same tick, such as a table of orders and a total of those orders.
 
 Two things don't hold the time back: a subscription whose snapshot isn't ready yet, and a failed node. In practice, every subscription passes a tick at about the same moment, because workers finish every node in a tick before starting the next one.
 
 ## The Path of a Change
 
-Here's one new record on its way from a source to the screen:
+Let's put it all together and follow one new record from a source to the screen:
 
 ```mermaid
 flowchart TB
@@ -48,4 +50,6 @@ flowchart TB
 5. The view server sends each session the tick's changes for all its viewports, as rows in the Arrow format.
 6. The client applies them.
 
-The view server encodes the rows of a change to Arrow once, and every viewport that shows the same change gets the same bytes. A thousand clients on one page cost a single encoding.
+The view server encodes the rows of a change to Arrow once, and every viewport that shows the same change gets the same bytes.
+
+A thousand clients on one page cost a single encoding.

@@ -22,8 +22,8 @@ diff-table draws on:
 - [timely dataflow] and [differential dataflow], which it's built on.
 - [DBSP], a Rust incremental view engine from Feldera.
 - [Incremental], Jane Street's OCaml library for incremental computation.
-- Jamie Brandon's [map of incremental and streaming systems][map].
-- Frank McSherry's [vectorized, interpreted differential dataflow][vectorized].
+- Jamie Brandon's post on [map of incremental and streaming systems][map].
+- Frank McSherry's post on [vectorized, interpreted differential dataflow][vectorized].
 
 ## Status
 

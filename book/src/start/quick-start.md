@@ -1,17 +1,17 @@
 # Quick Start
 
-This page builds a small program that runs a cluster in one process, pushes a few orders into a table, and watches a live total for each symbol. It's the shortest path from an empty project to a live view.
+In this chapter, we'll build a small program that runs a cluster in one process, pushes a few orders into a table, and watches a live total for each symbol. Along the way, we'll meet feeds, plans, and viewports, which the rest of the book covers in more depth.
 
 ## Setup
 
-diff-table isn't on crates.io yet, so add it as a git dependency:
+diff-table isn't on crates.io yet, so we add it as a git dependency:
 
 ```toml
 [dependencies]
 diff-table = { git = "https://github.com/parkkeo1/diff-table" }
 ```
 
-Everything on this page comes from the `diff_table` crate. Here are the imports:
+Everything we use comes from the `diff_table` crate. Here are the imports for the whole program:
 
 ```rust
 use std::collections::BTreeMap;
@@ -27,7 +27,7 @@ use diff_table::{LocalCluster, LocalConfig};
 
 ## A Table
 
-Data enters a cluster through source nodes. The simplest kind is a _feed_, which your code pushes rows into. We'll make one called `orders`, with a symbol and a size for each order:
+Data enters a cluster through source nodes, and the simplest kind is a _feed_, which our own code pushes rows into. Let's make one called `orders`, with a symbol and a size for each order:
 
 ```rust
 # use std::sync::Arc;
@@ -50,11 +50,11 @@ let cluster = LocalCluster::start(LocalConfig::default(), base)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-We take `feed`, a handle that pushes rows from any thread, before the source moves into `BaseNodes`. Then `LocalCluster::start` runs every role of a cluster on its own thread in this process. With the default config, the cluster has one worker and ticks every 100 ms.
+We take `feed`, a handle that pushes rows from any thread, before the source moves into `BaseNodes`. Then we call `LocalCluster::start`, which runs every role of a cluster on its own thread in this process. With the default config, our cluster has one worker and ticks every 100 ms.
 
 ## Pushing Rows
 
-Each push takes a key and a row, both as bytes. Here, the order ID is the key, and `RowWriter` writes the row's values in column order: the symbol, then the size. Pushing a row for a key that already has one replaces it, and pushing `None` deletes the key.
+Now we can push some orders. Each push takes a key and a row, both as bytes. Here, we use the order ID as the key, and `RowWriter` writes the row's values in column order: the symbol, then the size. If we push a row for a key that already has one, the new row replaces it, and pushing `None` deletes the key.
 
 ```rust
 # use diff_table::compute::source::FeedSource;
@@ -79,7 +79,7 @@ for (id, symbol, size) in [("o1", "AAPL", 100.0), ("o2", "AAPL", 50.0), ("o3", "
 
 ## A View
 
-Now we need something to watch. A client describes the view it wants with a plan, built from functions in the style of Polars. This one groups the orders by symbol and sums their sizes:
+Next, we need something to watch. A client describes the view it wants with a plan, built from functions in the style of Polars. Ours groups the orders by symbol and sums their sizes:
 
 ```rust
 # use diff_table::plan::{Plan, col, source};
@@ -91,7 +91,7 @@ let plan = Plan::new(
 );
 ```
 
-The client sends the plan in a `Define` request. The answer doesn't come back from `send`. It arrives later as a `Defined` event with the new node and its schema, so we read events until we find it. Then the client opens a _viewport_ on the node, which is what starts the rows flowing:
+To ask for the view, we connect a client and send the plan in a `Define` request. The answer doesn't come back from `send`. It arrives later as a `Defined` event with the new node and its schema, so we read events until we find it. Then we open a _viewport_ on the node, which is what starts the rows flowing:
 
 ```rust
 # use std::sync::Arc;
@@ -132,9 +132,9 @@ client.send(ClientRequest::Open { viewport: ViewportId::new(1), node, params: ve
 
 ## Reading Updates
 
-The viewport first gets a snapshot of all its rows, and then a diff for each tick that changes them, so a client keeps its own copy of the rows and applies each change to it. The view is keyed by its group key, which means each symbol has one row.
+The viewport first gets a snapshot of all its rows, and then a diff for each tick that changes them, so our client keeps its own copy of the rows and applies each change to it. The view is keyed by its group key, which means each symbol has one row.
 
-The program below puts the steps together. It waits until both symbols have totals, then changes order `o3` and waits for the total of `MSFT` to follow:
+Let's put the steps together. The program below waits until both symbols have totals, then changes order `o3` and waits for the total of `MSFT` to follow:
 
 ```rust
 # use std::collections::BTreeMap;
@@ -227,7 +227,7 @@ wait_for(&[("AAPL", 150.0), ("MSFT", 35.0)]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The `wait_for` closure reads `Update` events and applies each viewport's change to `totals`. A `Change::Snapshot` replaces everything, while a `Change::Diff` removes some keys and then adds or replaces some rows. We decode each row with a `Layout` built from the view's schema, which gives back the symbol as bytes and the total as a float.
+In `wait_for`, we read `Update` events and apply each viewport's change to `totals`. A `Change::Snapshot` replaces everything, while a `Change::Diff` removes some keys and then adds or replaces some rows. We decode each row with a `Layout` built from the view's schema, which gives us the symbol as bytes and the total as a float.
 
 When it runs, the program prints the totals after each update:
 
@@ -236,9 +236,13 @@ When it runs, the program prints the totals after each update:
 [("AAPL", 150.0), ("MSFT", 35.0)]
 ```
 
-Depending on timing, you might also see an empty list or a partial one first, if the snapshot arrives before the workers have read every order. The second change reaches the client as a diff that replaces the row for `MSFT`. The row for `AAPL` didn't change, so it isn't sent again.
+Depending on timing, you might also see an empty list or a partial one first, if the snapshot arrives before the workers have read every order.
+
+Notice that our second change reaches the client as a diff that replaces only the row for `MSFT`. The row for `AAPL` didn't change, so the view server doesn't send it again.
 
 ## Next Steps
+
+From here, you can go in a few directions:
 
 - [The Demo](./demo.md) runs a bigger example: a simulated options market with a terminal dashboard.
 - [Views](../guide/views.md) covers what a plan can do.

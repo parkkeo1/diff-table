@@ -12,7 +12,7 @@ Every role is part of the library, so a process can run any mix of them. When on
 
 ## One Process
 
-`LocalCluster` runs all three roles in this process, each on its own thread:
+The simplest cluster is the one we used in the [Quick Start](../start/quick-start.md): `LocalCluster` runs all three roles in this process, each on its own thread. Here, we give it four workers and a slower tick:
 
 ```rust
 use std::time::Duration;
@@ -43,7 +43,7 @@ Shorter ticks, around 100 ms, give lower latency. Longer ones, up to about 500 m
 
 To spread a cluster over several processes, use the types in `diff_table::net`, one for each role on TCP: `CoordinatorServer`, `WorkerGroup`, and `ViewServer`. You can run each in its own process, or several in one. Your application binds each listener, so it picks the interfaces and ports. Each role also takes the address where other processes reach it, because a listener on `0.0.0.0` doesn't know that.
 
-This sketch starts a coordinator, one worker group, and a view server that connects to them. In a real deployment, each would usually run on its own machine:
+Let's sketch a small cluster: a coordinator, one worker group, and a view server that connects to them. We start them in one function here, but in a real deployment, each would usually run on its own machine:
 
 ```rust,no_run
 use std::net::TcpListener;
@@ -88,7 +88,7 @@ let client = view_server.connect();
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The coordinator listens on port 7000 for both worker groups and view servers. The worker group listens on 7100 for the row links of view servers, and on 7200 for the timely connections of other worker groups, and tells the coordinator the addresses where others can reach those listeners. The view server only needs the coordinator's address, because the coordinator tells it where each worker group is.
+Our coordinator listens on port 7000 for both worker groups and view servers. The worker group listens on 7100 for the row links of view servers, and on 7200 for the timely connections of other worker groups, and tells the coordinator the addresses where others can reach those listeners. Our view server only needs the coordinator's address, because the coordinator tells it where each worker group is.
 
 A few rules apply:
 
@@ -100,10 +100,12 @@ The demo's `diff-table` binary runs one role per process with flags for each of 
 
 ## Stopping
 
-Stop view servers and worker groups before the coordinator, which waits for their links to close. Your application owns its signals. To stop a worker group from a signal handler while another thread waits on it, use the handle from `WorkerGroup::stopper`.
+We should stop view servers and worker groups before the coordinator, which waits for their links to close.
+
+Our application owns its signals. To stop a worker group from a signal handler while another thread waits on it, we use the handle from `WorkerGroup::stopper`.
 
 ## Sizing
 
 All the workers of a cluster form one timely computation, so every node spans every worker, and each worker holds a share of each table. That makes workers and worker groups the thing to add when tables don't fit in memory or ticks run long. View servers are what to add when you have more clients.
 
-Clusters don't talk to each other, since a cluster gets data only through its sources, but many clusters can read the same external data side by side. If a few views are expensive, you should consider giving them a cluster of their own, so they can't slow down the others (see [Faults](./faults.md#slow-views)).
+Clusters don't talk to each other, since a cluster gets data only through its sources, but many clusters can read the same external data side by side. If a few views are expensive, we should consider giving them a cluster of their own, so they can't slow down the others (see [Faults](./faults.md#slow-views)).

@@ -1,6 +1,6 @@
 # Observability
 
-The libraries write logs through [`tracing`] and metrics through [`metrics`], and where they end up is up to your application. Once you install a `tracing` subscriber and a `metrics` recorder, diff-table writes to them.
+The libraries write logs through [`tracing`] and metrics through [`metrics`], and where they end up is up to our application. Once we install a `tracing` subscriber and a `metrics` recorder, diff-table writes to them.
 
 ## Metrics
 
@@ -15,9 +15,9 @@ The libraries write logs through [`tracing`] and metrics through [`metrics`], an
 
 Each worker measures every node in every tick: how long it ran and how many records its arrangements hold. The coordinator then adds up the measures from all workers.
 
-Only nodes with a name get the `node` metrics, which means base nodes and published views. We left the others out because a label for every view would create a new series for each one, and the series would stay in the registry after the view is gone. If you want to watch a view's cost, publish it.
+Only nodes with a name get the `node` metrics, which means base nodes and published views. We left the others out because a label for every view would create a new series for each one, and the series would stay in the registry after the view is gone. To watch a view's cost, we publish it.
 
-When ticks take much longer than the tick interval, compare the busy time of each node to find the one that's too expensive.
+When ticks take much longer than the tick interval, we can compare the busy time of each node to find the one that's too expensive.
 
 [`tracing`]: https://docs.rs/tracing
 [`metrics`]: https://docs.rs/metrics
