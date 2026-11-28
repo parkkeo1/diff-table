@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0e9d774749c3eb01018f8078a5cdc1fb209fb64dbf1a349f7beb4c8e2a1022d6 # shrinks to plan = Plan { name: "a", params: [], root: Drop { input: Sort { input: Filter { input: Source { name: "a" }, predicate: Neg(Lit(Int(-35))) }, by: [SortKey { expr: Dt { expr: Agg { func: Count, expr: Lit(Boolean(true)) }, part: Weekday }, descending: false, nulls_last: false }, SortKey { expr: IsNull(Len), descending: false, nulls_last: false }] }, columns: [] } }

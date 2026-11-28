@@ -34,6 +34,10 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+      # The build of diff-table-api runs `buf build` on its proto files.
+      - uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check

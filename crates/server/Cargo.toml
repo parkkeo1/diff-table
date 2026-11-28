@@ -1,0 +1,29 @@
+[package]
+name = "diff-table-server"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "The client protocol of a diff-table view server, as an axum router."
+
+[dependencies]
+axum = { workspace = true }
+bytes = { workspace = true }
+connectrpc = { workspace = true, features = ["axum"] }
+diff-table = { workspace = true }
+diff-table-api = { workspace = true }
+futures-util = { workspace = true }
+rustc-hash = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http1", "http2", "tokio"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

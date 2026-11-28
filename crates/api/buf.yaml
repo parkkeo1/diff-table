@@ -1,0 +1,2 @@
+# The protobuf module of the client protocol. The build script runs `buf build` here.
+version: v2

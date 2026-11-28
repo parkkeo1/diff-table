@@ -1,0 +1,185 @@
+// The client protocol of a view server.
+//
+// A client opens a session with `Session`, a stream of events. The first event, `Opened`,
+// gives the ID of the session and the address of the view server that holds it. The client
+// sends its requests to that address with the unary calls, and each request names the
+// session. The answers and the rows come on the stream.
+syntax = "proto3";
+
+package diff_table.v1;
+
+import "diff_table/v1/plan.proto";
+
+service ViewService {
+  // Opens a session. The session closes when the client closes the stream.
+  rpc Session(SessionRequest) returns (stream SessionEvent);
+  // Lists the catalog. The answer is a `Catalog` event.
+  rpc List(ListRequest) returns (ListResponse);
+  // Defines a node from a plan. The answer is a `Defined` or an `Error` event.
+  rpc Define(DefineRequest) returns (DefineResponse);
+  // Releases a node that the session defined.
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+  // Opens a viewport on a node.
+  rpc Open(OpenRequest) returns (OpenResponse);
+  // Changes parameter values of a viewport.
+  rpc Set(SetRequest) returns (SetResponse);
+  // Closes a viewport.
+  rpc Close(CloseRequest) returns (CloseResponse);
+}
+
+message SessionRequest {}
+
+message ListRequest {
+  uint64 session = 1;
+  // The number of the request, for the answer.
+  uint64 request = 2;
+}
+
+message ListResponse {}
+
+message DefineRequest {
+  uint64 session = 1;
+  uint64 request = 2;
+  Plan plan = 3;
+  // The name to publish the node under, if any.
+  optional string name = 4;
+}
+
+message DefineResponse {}
+
+message ReleaseRequest {
+  uint64 session = 1;
+  uint64 node = 2;
+}
+
+message ReleaseResponse {}
+
+message OpenRequest {
+  uint64 session = 1;
+  // The client picks the ID of each viewport. It must be unique in the session.
+  uint32 viewport = 2;
+  uint64 node = 3;
+  // Parameter values by name. The other parameters take their defaults.
+  repeated NamedValue params = 4;
+}
+
+message OpenResponse {}
+
+message SetRequest {
+  uint64 session = 1;
+  uint32 viewport = 2;
+  repeated NamedValue params = 3;
+}
+
+message SetResponse {}
+
+message CloseRequest {
+  uint64 session = 1;
+  uint32 viewport = 2;
+}
+
+message CloseResponse {}
+
+// A parameter value with the name of its parameter.
+message NamedValue {
+  string name = 1;
+  Literal value = 2;
+}
+
+// An event of a session.
+//
+// The rows of one update come as `Change` events, one or more for each viewport, and then a
+// `Tick` event. A client applies the changes when the `Tick` comes, so that its viewports
+// always show the same time. Each message is at most 4 MiB.
+message SessionEvent {
+  oneof event {
+    Opened opened = 1;
+    Status status = 2;
+    Catalog catalog = 3;
+    Defined defined = 4;
+    Error error = 5;
+    Failed failed = 6;
+    Change change = 7;
+    Tick tick = 8;
+  }
+}
+
+// The first event of a session.
+message Opened {
+  uint64 session = 1;
+  // The address of the view server, for the unary calls of the session.
+  string address = 2;
+}
+
+// Whether the rows are live. They are not live while the view server has no compute session.
+// When it gets a new one, each viewport gets a new snapshot.
+message Status {
+  bool live = 1;
+}
+
+message Catalog {
+  uint64 request = 1;
+  // The nodes, in the order of their names.
+  repeated CatalogNode nodes = 2;
+}
+
+message CatalogNode {
+  string name = 1;
+  NodeSchema schema = 2;
+}
+
+message Defined {
+  uint64 request = 1;
+  uint64 node = 2;
+  optional string name = 3;
+  NodeSchema schema = 4;
+}
+
+// The output of a node.
+message NodeSchema {
+  repeated Field fields = 1;
+  // True if the order of the keys is the order of the rows.
+  bool ordered = 2;
+  repeated ParamDef params = 3;
+}
+
+// A request failed.
+message Error {
+  optional uint64 request = 1;
+  optional uint32 viewport = 2;
+  string message = 3;
+}
+
+// A node failed. Its viewports are closed, and the session does not hold it any more.
+message Failed {
+  uint64 node = 1;
+  string reason = 2;
+}
+
+// A part of the change of one viewport in an update.
+//
+// A change can be larger than one message, so it comes in one or more parts. The first part of
+// a snapshot has `snapshot` set: the client first removes every row of the viewport. With
+// each part, the client then removes the rows of the keys in `removed`, and adds or replaces
+// the rows in `rows`.
+message Change {
+  uint32 viewport = 1;
+  // The parameter values of the viewport, in the order of the parameters. They come in the
+  // first part of the first snapshot of a node with parameters, and after the values change.
+  optional Params params = 2;
+  bool snapshot = 3;
+  // Keys of rows to remove, as an Arrow IPC stream with the one column `__key`. Empty if none.
+  bytes removed = 4;
+  // Rows as an Arrow IPC stream. The first column, `__key`, holds the key of each row. Empty
+  // if none.
+  bytes rows = 5;
+}
+
+message Params {
+  repeated Literal values = 1;
+}
+
+// The end of an update. Every viewport shows its rows at `time`.
+message Tick {
+  uint64 time = 1;
+}

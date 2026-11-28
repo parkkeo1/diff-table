@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use diff_table_link::{NodeSchema, Time};
 use diff_table_plan::{Literal, Plan};
 
-use crate::arrow::{EncodeError, Encoder};
+use crate::arrow::{self, EncodeError, Encoder};
 
 /// A client session of a view server. The runtime gives these IDs.
 pub type ClientId = u64;
@@ -61,7 +61,7 @@ pub type Bytes = Arc<[u8]>;
 ///
 /// For a node with parameters, the keys do not have the binding ID.
 ///
-/// The hub does not encode rows. The runtime calls [`Rows::ipc`] where blocking is allowed.
+/// The hub does not encode rows. The runtime calls [`Rows::parts`] where blocking is allowed.
 /// The first call encodes the rows, and the other viewports of the same change share the
 /// result.
 #[derive(Clone, Default)]
@@ -70,7 +70,7 @@ pub struct Rows(Option<Arc<RowsInner>>);
 struct RowsInner {
     rows: Vec<(Bytes, Bytes)>,
     encoder: Arc<Encoder>,
-    ipc: OnceLock<Result<Vec<u8>, EncodeError>>,
+    parts: OnceLock<Result<Vec<bytes::Bytes>, EncodeError>>,
 }
 
 impl Rows {
@@ -81,7 +81,7 @@ impl Rows {
         Self(Some(Arc::new(RowsInner {
             rows,
             encoder: Arc::clone(encoder),
-            ipc: OnceLock::new(),
+            parts: OnceLock::new(),
         })))
     }
 
@@ -106,23 +106,27 @@ impl Rows {
         self.pairs().iter().map(|(k, r)| (&k[..], &r[..]))
     }
 
-    /// Returns the rows as an Arrow IPC stream with one record batch (see [`crate::arrow`]).
-    /// No rows give no bytes.
+    /// Returns the rows as Arrow IPC streams of at most [`arrow::PART_BYTES`] each, in key
+    /// order (see [`crate::arrow`]). No rows give no parts.
     ///
     /// The first call encodes the rows, so it can take long for many rows. The other calls
-    /// wait for the first, and then return the same bytes.
+    /// wait for the first, and then return the same parts. A clone of a part shares its bytes.
     ///
     /// # Errors
     ///
-    /// Returns an error if a value does not encode.
-    pub fn ipc(&self) -> Result<&[u8], &EncodeError> {
+    /// Returns an error if a value does not encode, or if one row does not fit in a part.
+    pub fn parts(&self) -> Result<&[bytes::Bytes], &EncodeError> {
         let Some(r) = &self.0 else {
             return Ok(&[]);
         };
-        r.ipc
-            .get_or_init(|| r.encoder.ipc(r.rows.iter().map(|(k, v)| (&k[..], &v[..]))))
+        r.parts
+            .get_or_init(|| Ok(shared(r.encoder.parts(&r.rows)?)))
             .as_deref()
     }
+}
+
+fn shared(parts: Vec<Vec<u8>>) -> Vec<bytes::Bytes> {
+    parts.into_iter().map(bytes::Bytes::from).collect()
 }
 
 impl PartialEq for Rows {
@@ -142,29 +146,78 @@ impl fmt::Debug for Rows {
 }
 
 /// Keys of rows to remove, in key order. A clone shares the keys.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Keys(Arc<[Bytes]>);
+///
+/// Like [`Rows`], the keys encode to Arrow on the first call of [`Keys::parts`], and the
+/// viewports of the same change share the result.
+#[derive(Clone, Default)]
+pub struct Keys(Option<Arc<KeysInner>>);
+
+struct KeysInner {
+    keys: Vec<Bytes>,
+    parts: OnceLock<Result<Vec<bytes::Bytes>, EncodeError>>,
+}
 
 impl Keys {
     pub(crate) fn new(keys: Vec<Bytes>) -> Self {
-        Self(keys.into())
+        if keys.is_empty() {
+            return Self(None);
+        }
+        Self(Some(Arc::new(KeysInner {
+            keys,
+            parts: OnceLock::new(),
+        })))
+    }
+
+    fn keys(&self) -> &[Bytes] {
+        self.0.as_ref().map_or(&[], |k| &k.keys)
     }
 
     /// Returns the number of keys.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.keys().len()
     }
 
     /// Returns true if there are no keys.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.keys().is_empty()
     }
 
     /// Returns the keys, in key order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &[u8]> {
-        self.0.iter().map(|k| &k[..])
+        self.keys().iter().map(|k| &k[..])
+    }
+
+    /// Returns the keys as Arrow IPC streams of at most [`arrow::PART_BYTES`] each, with only
+    /// the key column (see [`arrow::key_parts`]). No keys give no parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if one key does not fit in a part.
+    pub fn parts(&self) -> Result<&[bytes::Bytes], &EncodeError> {
+        let Some(k) = &self.0 else {
+            return Ok(&[]);
+        };
+        k.parts
+            .get_or_init(|| Ok(shared(arrow::key_parts(&k.keys)?)))
+            .as_deref()
+    }
+}
+
+impl PartialEq for Keys {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys() == other.keys()
+    }
+}
+
+impl Eq for Keys {}
+
+impl fmt::Debug for Keys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Keys")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
     }
 }
 

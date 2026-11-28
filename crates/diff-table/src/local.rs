@@ -15,7 +15,7 @@ use flume::Sender;
 use crate::role::Connect;
 use crate::role::coordinator::{self, Accept};
 use crate::role::group::{self, GroupConfig, GroupError, GroupHandle};
-use crate::role::view::{self, LocalClient, ViewHandle};
+use crate::role::view::{self, Clients, LocalClient, ViewHandle};
 
 /// The row address of the worker group of a local cluster.
 const ROW_ADDRESS: &str = "local";
@@ -161,7 +161,15 @@ impl LocalCluster {
     /// Opens a client session on the view server.
     #[must_use]
     pub fn connect(&self) -> LocalClient {
-        self.view.connect()
+        self.view.clients().connect()
+    }
+
+    /// Returns a handle that opens client sessions on the view server, for example for a
+    /// server of the client protocol. [`LocalCluster::connect`] is the same as
+    /// `cluster.clients().connect()`.
+    #[must_use]
+    pub fn clients(&self) -> &Clients {
+        self.view.clients()
     }
 
     /// Returns the dictionaries of the worker group. A writer of source rows interns its

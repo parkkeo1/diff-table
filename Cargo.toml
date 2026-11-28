@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/compute", "crates/coordinator", "crates/data", "crates/diff-table", "crates/link", "crates/plan", "crates/view"]
+members = ["book", "crates/api", "crates/client", "crates/compute", "crates/coordinator", "crates/data", "crates/diff-table", "crates/link", "crates/plan", "crates/server", "crates/view"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -14,11 +14,13 @@ categories = ["database-implementations", "concurrency"]
 [workspace.dependencies]
 # Workspace crates.
 diff-table = { path = "crates/diff-table" }
+diff-table-api = { path = "crates/api" }
 diff-table-compute = { path = "crates/compute" }
 diff-table-coordinator = { path = "crates/coordinator" }
 diff-table-data = { path = "crates/data" }
 diff-table-link = { path = "crates/link" }
 diff-table-plan = { path = "crates/plan" }
+diff-table-server = { path = "crates/server" }
 diff-table-view = { path = "crates/view" }
 
 # Third-party crates: every version is set here once.
@@ -27,16 +29,26 @@ arrow-buffer = "60.2"
 arrow-cast = { version = "60.2", default-features = false }
 arrow-ipc = "60.2"
 arrow-schema = "60.2"
+axum = { version = "0.8", default-features = false }
+buffa = { version = "0.9.2", features = ["json"] }
+buffa-codegen = "0.9.2"
 bytes = "1.12"
+# The client protocol. The build of diff-table-api needs the Buf CLI on `PATH`.
+connectrpc = { version = "0.9.1", default-features = false }
+connectrpc-build = "0.9.0"
 # The same version as the refs/differential-dataflow submodule.
 differential-dataflow = { version = "=0.26.1", default-features = false }
+http = "1"
+futures-util = { version = "0.3", default-features = false }
 flume = { version = "0.12", default-features = false, features = ["async", "select"] }
 metrics = "0.24"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 rustc-hash = "2.1"
 serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
 thiserror = "2"
+tokio = { version = "1", default-features = false }
 timely = { version = "0.32", default-features = false }
 tracing = "0.1"
 

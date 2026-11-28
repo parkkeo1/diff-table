@@ -31,12 +31,14 @@ mod role;
 
 pub use local::{LocalCluster, LocalConfig, StartError};
 pub use role::group::GroupError;
-pub use role::view::{LocalClient, Stopped};
+pub use role::view::{ClientSender, Clients, LocalClient, Stopped};
 
 // C-SEND-SYNC: an application moves a cluster and its clients to other threads.
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     send_sync::<LocalCluster>();
     send_sync::<LocalClient>();
+    send_sync::<Clients>();
+    send_sync::<ClientSender>();
     send_sync::<GroupError>();
 };

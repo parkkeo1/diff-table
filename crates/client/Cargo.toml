@@ -1,0 +1,33 @@
+[package]
+name = "diff-table-client"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "The Rust client of the diff-table client protocol."
+
+[dependencies]
+arrow-array = { workspace = true }
+arrow-ipc = { workspace = true }
+arrow-schema = { workspace = true }
+bytes = { workspace = true }
+connectrpc = { workspace = true, features = ["client"] }
+diff-table-api = { workspace = true }
+diff-table-data = { workspace = true }
+diff-table-plan = { workspace = true }
+http = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+arrow-cast = { workspace = true }
+axum = { workspace = true, features = ["http1", "http2", "tokio"] }
+diff-table = { workspace = true }
+diff-table-server = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,268 @@
+// Plans of views. These messages mirror the plan IR of the crate diff-table-plan one to one.
+// See that crate for the meaning of each operation.
+syntax = "proto3";
+
+package diff_table.v1;
+
+// A plan: a name, its parameters, and the root table.
+message Plan {
+  string name = 1;
+  repeated ParamDef params = 2;
+  Table root = 3;
+}
+
+// A parameter of a plan, with its type and default value.
+message ParamDef {
+  string name = 1;
+  DataType dtype = 2;
+  Literal default = 3;
+}
+
+// A table operation.
+message Table {
+  oneof kind {
+    Source source = 1;
+    Filter filter = 2;
+    Select select = 3;
+    WithColumns with_columns = 4;
+    Drop drop = 5;
+    Rename rename = 6;
+    GroupBy group_by = 7;
+    Sort sort = 8;
+    Slice slice = 9;
+    Join join = 10;
+  }
+}
+
+// Reads a node by its name.
+message Source {
+  string name = 1;
+}
+
+message Filter {
+  Table input = 1;
+  Expr predicate = 2;
+}
+
+message Select {
+  Table input = 1;
+  repeated Expr exprs = 2;
+}
+
+message WithColumns {
+  Table input = 1;
+  repeated Expr exprs = 2;
+}
+
+message Drop {
+  Table input = 1;
+  repeated string columns = 2;
+}
+
+message Rename {
+  Table input = 1;
+  repeated Renamed mapping = 2;
+}
+
+// An old column name and its new name.
+message Renamed {
+  string from = 1;
+  string to = 2;
+}
+
+message GroupBy {
+  Table input = 1;
+  repeated Expr keys = 2;
+  repeated Expr aggs = 3;
+}
+
+message Sort {
+  Table input = 1;
+  repeated SortKey by = 2;
+}
+
+message SortKey {
+  Expr expr = 1;
+  bool descending = 2;
+  bool nulls_last = 3;
+}
+
+message Slice {
+  Table input = 1;
+  Expr offset = 2;
+  Expr len = 3;
+}
+
+message Join {
+  Table input = 1;
+  Table right = 2;
+  string on = 3;
+  JoinHow how = 4;
+}
+
+enum JoinHow {
+  JOIN_HOW_UNSPECIFIED = 0;
+  JOIN_HOW_INNER = 1;
+  JOIN_HOW_LEFT = 2;
+}
+
+// An expression.
+message Expr {
+  oneof kind {
+    string col = 1;
+    Literal lit = 2;
+    string param = 3;
+    Len len = 4;
+    Alias alias = 5;
+    Binary binary = 6;
+    Expr not = 7;
+    Expr neg = 8;
+    Expr is_null = 9;
+    Expr is_not_null = 10;
+    FillNull fill_null = 11;
+    When when = 12;
+    Cast cast = 13;
+    Dt dt = 14;
+    Agg agg = 15;
+  }
+}
+
+// The number of rows of a group.
+message Len {}
+
+message Alias {
+  Expr expr = 1;
+  string name = 2;
+}
+
+message Binary {
+  Expr left = 1;
+  BinaryOp op = 2;
+  Expr right = 3;
+}
+
+enum BinaryOp {
+  BINARY_OP_UNSPECIFIED = 0;
+  BINARY_OP_ADD = 1;
+  BINARY_OP_SUB = 2;
+  BINARY_OP_MUL = 3;
+  BINARY_OP_TRUE_DIV = 4;
+  BINARY_OP_FLOOR_DIV = 5;
+  BINARY_OP_MOD = 6;
+  BINARY_OP_EQ = 7;
+  BINARY_OP_NOT_EQ = 8;
+  BINARY_OP_LT = 9;
+  BINARY_OP_LT_EQ = 10;
+  BINARY_OP_GT = 11;
+  BINARY_OP_GT_EQ = 12;
+  BINARY_OP_AND = 13;
+  BINARY_OP_OR = 14;
+}
+
+message FillNull {
+  Expr expr = 1;
+  Expr value = 2;
+}
+
+message When {
+  Expr predicate = 1;
+  Expr then = 2;
+  Expr otherwise = 3;
+}
+
+message Cast {
+  Expr expr = 1;
+  DataType dtype = 2;
+}
+
+message Dt {
+  Expr expr = 1;
+  DtPart part = 2;
+}
+
+enum DtPart {
+  DT_PART_UNSPECIFIED = 0;
+  DT_PART_YEAR = 1;
+  DT_PART_MONTH = 2;
+  DT_PART_DAY = 3;
+  DT_PART_HOUR = 4;
+  DT_PART_MINUTE = 5;
+  DT_PART_SECOND = 6;
+  DT_PART_WEEKDAY = 7;
+  DT_PART_DATE = 8;
+}
+
+message Agg {
+  AggFn func = 1;
+  Expr expr = 2;
+}
+
+enum AggFn {
+  AGG_FN_UNSPECIFIED = 0;
+  AGG_FN_SUM = 1;
+  AGG_FN_MEAN = 2;
+  AGG_FN_MIN = 3;
+  AGG_FN_MAX = 4;
+  AGG_FN_FIRST = 5;
+  AGG_FN_LAST = 6;
+  AGG_FN_COUNT = 7;
+}
+
+// A literal value. A literal with no value is null.
+message Literal {
+  oneof value {
+    bool boolean = 1;
+    int64 int = 2;
+    double float = 3;
+    string string = 4;
+  }
+}
+
+// The logical type of a column or an expression.
+message DataType {
+  oneof kind {
+    Primitive primitive = 1;
+    EnumType enum = 2;
+    TimeUnit time = 3;
+    Datetime datetime = 4;
+    DataType list = 5;
+    DataType map = 6;
+  }
+}
+
+// The types with no parameters.
+enum Primitive {
+  PRIMITIVE_UNSPECIFIED = 0;
+  PRIMITIVE_NULL = 1;
+  PRIMITIVE_BOOLEAN = 2;
+  PRIMITIVE_INT32 = 3;
+  PRIMITIVE_INT64 = 4;
+  PRIMITIVE_FLOAT32 = 5;
+  PRIMITIVE_FLOAT64 = 6;
+  PRIMITIVE_STRING = 7;
+  PRIMITIVE_DATE = 8;
+}
+
+// Text from a fixed list of symbols, in sort order.
+message EnumType {
+  repeated string symbols = 1;
+}
+
+enum TimeUnit {
+  TIME_UNIT_UNSPECIFIED = 0;
+  TIME_UNIT_MILLISECONDS = 1;
+  TIME_UNIT_MICROSECONDS = 2;
+  TIME_UNIT_NANOSECONDS = 3;
+}
+
+message Datetime {
+  TimeUnit unit = 1;
+  optional string time_zone = 2;
+}
+
+// A named column with its type.
+message Field {
+  string name = 1;
+  DataType dtype = 2;
+  bool nullable = 3;
+}

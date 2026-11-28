@@ -15,6 +15,7 @@ arrow-array = { workspace = true }
 arrow-buffer = { workspace = true }
 arrow-ipc = { workspace = true }
 arrow-schema = { workspace = true }
+bytes = { workspace = true }
 diff-table-data = { workspace = true }
 diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }

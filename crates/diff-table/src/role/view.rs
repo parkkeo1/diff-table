@@ -20,26 +20,47 @@ const RETRY: Duration = Duration::from_millis(100);
 /// Connects client sessions to a view server thread, and stops it.
 #[derive(Debug, Clone)]
 pub(crate) struct ViewHandle {
-    inbox: Sender<Event>,
-    next_client: Arc<AtomicU64>,
+    clients: Clients,
 }
 
 impl ViewHandle {
-    /// Opens a client session.
-    pub(crate) fn connect(&self) -> LocalClient {
-        let id = self.next_client.fetch_add(1, Ordering::Relaxed);
-        let (events, rx) = flume::unbounded();
-        let _ = self.inbox.send(Event::Connect(id, events));
-        LocalClient {
-            id,
-            inbox: self.inbox.clone(),
-            events: rx,
-        }
+    /// Returns the handle that opens client sessions.
+    pub(crate) fn clients(&self) -> &Clients {
+        &self.clients
     }
 
     /// Stops the view server. Its client sessions close.
     pub(crate) fn stop(&self) {
-        let _ = self.inbox.send(Event::Stop);
+        let _ = self.clients.inbox.send(Event::Stop);
+    }
+}
+
+/// Opens client sessions on a view server in this process. A clone opens sessions on the same
+/// view server.
+///
+/// A server of the client protocol holds one of these, and it opens a session for each client
+/// that connects.
+#[derive(Debug, Clone)]
+pub struct Clients {
+    inbox: Sender<Event>,
+    next_client: Arc<AtomicU64>,
+}
+
+impl Clients {
+    /// Opens a client session. If the view server is stopped, the session gets no events, and
+    /// its requests fail with [`Stopped`].
+    #[must_use]
+    pub fn connect(&self) -> LocalClient {
+        let id = self.next_client.fetch_add(1, Ordering::Relaxed);
+        let (events, rx) = flume::unbounded();
+        let _ = self.inbox.send(Event::Connect(id, events));
+        LocalClient {
+            sender: ClientSender {
+                id,
+                inbox: self.inbox.clone(),
+            },
+            events: rx,
+        }
     }
 }
 
@@ -57,8 +78,7 @@ enum Event {
 /// viewports.
 #[derive(Debug)]
 pub struct LocalClient {
-    id: ClientId,
-    inbox: Sender<Event>,
+    sender: ClientSender,
     events: Receiver<ClientEvent>,
 }
 
@@ -68,6 +88,45 @@ pub struct LocalClient {
 pub struct Stopped;
 
 impl LocalClient {
+    /// Returns the ID of the session in its view server.
+    #[must_use]
+    pub fn id(&self) -> ClientId {
+        self.sender.id
+    }
+
+    /// Sends a request to the view server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the view server is stopped.
+    pub fn send(&self, request: ClientRequest) -> Result<(), Stopped> {
+        self.sender.send(request)
+    }
+
+    /// Returns a sender of requests for this session. Other threads or tasks can send with
+    /// it while this value receives the events.
+    #[must_use]
+    pub fn sender(&self) -> &ClientSender {
+        &self.sender
+    }
+
+    /// Returns the events of the session, in order. The channel closes when the view server
+    /// stops.
+    #[must_use]
+    pub fn events(&self) -> &Receiver<ClientEvent> {
+        &self.events
+    }
+}
+
+/// Sends requests for one client session. A drop of a sender does not close the session, and
+/// after the session closes, the view server ignores its requests.
+#[derive(Debug, Clone)]
+pub struct ClientSender {
+    id: ClientId,
+    inbox: Sender<Event>,
+}
+
+impl ClientSender {
     /// Returns the ID of the session in its view server.
     #[must_use]
     pub fn id(&self) -> ClientId {
@@ -84,18 +143,11 @@ impl LocalClient {
             .send(Event::Request(self.id, request))
             .map_err(|_| Stopped)
     }
-
-    /// Returns the events of the session, in order. The channel closes when the view server
-    /// stops.
-    #[must_use]
-    pub fn events(&self) -> &Receiver<ClientEvent> {
-        &self.events
-    }
 }
 
 impl Drop for LocalClient {
     fn drop(&mut self) {
-        let _ = self.inbox.send(Event::Disconnect(self.id));
+        let _ = self.sender.inbox.send(Event::Disconnect(self.sender.id));
     }
 }
 
@@ -119,8 +171,10 @@ pub(crate) fn spawn<C: Connect>(
         .name("view-server".into())
         .spawn(move || runtime.run())?;
     let handle = ViewHandle {
-        inbox: events,
-        next_client: Arc::default(),
+        clients: Clients {
+            inbox: events,
+            next_client: Arc::default(),
+        },
     };
     Ok((handle, thread))
 }

@@ -277,12 +277,12 @@ fn named(params: &[(&str, Literal)]) -> Vec<(String, Literal)> {
 
 /// Adds `rows` from their Arrow form, as the text of each column.
 fn insert(out: &mut BTreeMap<Vec<u8>, Vec<String>>, rows: &Rows) {
-    let ipc = rows.ipc().expect("the rows encode");
-    if ipc.is_empty() {
-        return;
-    }
     let options = FormatOptions::default().with_null("null");
-    for batch in StreamReader::try_new(ipc, None).expect("an Arrow stream") {
+    let parts = rows.parts().expect("the rows encode");
+    for batch in parts
+        .iter()
+        .flat_map(|part| StreamReader::try_new(&part[..], None).expect("an Arrow stream"))
+    {
         let batch = batch.expect("a record batch");
         let keys = batch.column(0).as_binary::<i32>();
         let columns: Vec<ArrayFormatter<'_>> = batch.columns()[1..]

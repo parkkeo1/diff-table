@@ -172,11 +172,74 @@ fn rows_that_many_viewports_share_encode_once() {
     let (full, _) = rows();
     let rows = Rows::new(vec![(Arc::from(&b"k"[..]), Arc::from(&full[..]))], &encoder);
     let other = rows.clone();
-    let a = rows.ipc().expect("encodes");
-    let b = other.ipc().expect("encodes");
-    assert!(
-        std::ptr::eq(a, b),
+    let a = rows.parts().expect("encodes");
+    let b = other.parts().expect("encodes");
+    assert_eq!(a.len(), 1);
+    assert_eq!(
+        a[0].as_ptr(),
+        b[0].as_ptr(),
         "the second viewport gets the same bytes"
     );
-    assert!(Rows::default().ipc().expect("no rows").is_empty());
+    assert!(Rows::default().parts().expect("no rows").is_empty());
+}
+
+/// Encodes the numbers `range` as one IPC stream of `Int64` values.
+fn numbers(range: Range<usize>) -> Result<Vec<u8>, EncodeError> {
+    let values: Vec<i64> = range
+        .map(|n| i64::try_from(n).expect("a small number"))
+        .collect();
+    let schema = ArrowSchema::new(vec![arrow_schema::Field::new(
+        "n",
+        arrow_schema::DataType::Int64,
+        false,
+    )]);
+    let array: ArrayRef = Arc::new(arrow_array::Int64Array::from(values));
+    ipc(&RecordBatch::try_new(Arc::new(schema), vec![array])?)
+}
+
+#[test]
+fn large_changes_split_into_parts_that_fit() {
+    let limit = numbers(0..1000).expect("encodes").len();
+    let parts = split(10_000, limit, numbers).expect("splits");
+    assert!(parts.len() > 1);
+    let mut all = Vec::new();
+    for part in &parts {
+        assert!(part.len() <= limit, "a part of {} bytes", part.len());
+        let batch = read(part);
+        all.extend(
+            batch
+                .column(0)
+                .as_primitive::<Int64Type>()
+                .values()
+                .iter()
+                .copied(),
+        );
+    }
+    assert_eq!(
+        all,
+        (0..10_000).collect::<Vec<i64>>(),
+        "the parts keep the order"
+    );
+
+    let small = split(10, limit, numbers).expect("fits");
+    assert_eq!(small.len(), 1);
+    assert!(split(0, limit, numbers).expect("empty").is_empty());
+}
+
+#[test]
+fn an_item_larger_than_a_part_fails() {
+    let err = split(2, 10, numbers).expect_err("too large");
+    assert!(matches!(err, EncodeError::TooLarge { limit: 10, .. }));
+}
+
+#[test]
+fn removed_keys_encode_as_a_key_column() {
+    let keys: Vec<&[u8]> = vec![b"a", b"bc"];
+    let parts = key_parts(&keys).expect("encodes");
+    assert_eq!(parts.len(), 1);
+    let batch = read(&parts[0]);
+    assert_eq!(batch.schema().field(0).name(), KEY_COLUMN);
+    let column = batch.column(0).as_binary::<i32>();
+    assert_eq!(column.value(0), b"a");
+    assert_eq!(column.value(1), b"bc");
 }

@@ -22,7 +22,13 @@
 //! The encoder reads each value in place, so it builds no value for each row. It reads the
 //! strings of dictionary columns from the dictionaries that the view server learned from its
 //! row links, once for each distinct ID in a batch.
+//!
+//! Clients receive rows in **parts**. Each part is an IPC stream of at most [`PART_BYTES`], so
+//! it fits in one message of the client protocol. [`Encoder::parts`] splits rows into parts,
+//! and [`key_parts`] does the same for the keys of removed rows, which have only the key
+//! column.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use arrow_array::builder::{
@@ -47,6 +53,11 @@ use rustc_hash::FxHashMap;
 
 /// The name of the key column, the first column of each batch.
 pub const KEY_COLUMN: &str = "__key";
+
+/// The largest size of a part, in bytes. A message of the client protocol holds at most one
+/// part of rows and one part of keys, whose sizes together are at most this size. So a message
+/// stays below 4 MiB, the default message limit of gRPC and Connect clients.
+pub const PART_BYTES: usize = 3 << 20;
 
 /// Why rows do not encode.
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +89,14 @@ pub enum EncodeError {
         dictionary: DictionaryId,
         /// The ID.
         id: u32,
+    },
+    /// One row encodes to more than the limit of a part.
+    #[error("a row encodes to {bytes} bytes, more than the limit of {limit} bytes for a part")]
+    TooLarge {
+        /// The size of the row in Arrow IPC.
+        bytes: usize,
+        /// The limit.
+        limit: usize,
     },
     /// Arrow did not build the batch or the stream.
     #[error("Arrow: {0}")]
@@ -189,11 +208,24 @@ impl Encoder {
         &self,
         rows: impl ExactSizeIterator<Item = (&'a [u8], &'a [u8])>,
     ) -> Result<Vec<u8>, EncodeError> {
-        let batch = self.batch(rows)?;
-        let mut writer = StreamWriter::try_new(Vec::new(), &batch.schema())?;
-        writer.write(&batch)?;
-        writer.finish()?;
-        Ok(writer.into_inner()?)
+        ipc(&self.batch(rows)?)
+    }
+
+    /// Encodes `rows`, each a key and a row, to IPC streams of at most [`PART_BYTES`] each.
+    /// The parts keep the order of the rows. No rows give no parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Encoder::batch`], and [`EncodeError::TooLarge`] if one row
+    /// does not fit in a part.
+    pub fn parts<K, R>(&self, rows: &[(K, R)]) -> Result<Vec<Vec<u8>>, EncodeError>
+    where
+        K: AsRef<[u8]>,
+        R: AsRef<[u8]>,
+    {
+        split(rows.len(), PART_BYTES, |range| {
+            self.ipc(rows[range].iter().map(|(k, r)| (k.as_ref(), r.as_ref())))
+        })
     }
 
     fn error(&self, col: usize, fault: Fault) -> EncodeError {
@@ -563,6 +595,84 @@ impl Col {
             }
         })
     }
+}
+
+/// Encodes the keys of removed rows to IPC streams of at most [`PART_BYTES`] each. Each
+/// stream has one record batch with only the key column. No keys give no parts.
+///
+/// # Errors
+///
+/// Returns an error if Arrow does not build a stream, and [`EncodeError::TooLarge`] if one key
+/// does not fit in a part.
+pub fn key_parts<K: AsRef<[u8]>>(keys: &[K]) -> Result<Vec<Vec<u8>>, EncodeError> {
+    split(keys.len(), PART_BYTES, |range| {
+        let keys = &keys[range];
+        let mut builder = BinaryBuilder::with_capacity(keys.len(), 0);
+        for key in keys {
+            builder.append_value(key);
+        }
+        let schema = ArrowSchema::new(vec![Field::new(
+            KEY_COLUMN,
+            arrow_schema::DataType::Binary,
+            false,
+        )]);
+        let array: ArrayRef = Arc::new(builder.finish());
+        ipc(&RecordBatch::try_new(Arc::new(schema), vec![array])?)
+    })
+}
+
+fn ipc(batch: &RecordBatch) -> Result<Vec<u8>, EncodeError> {
+    let mut writer = StreamWriter::try_new(Vec::new(), &batch.schema())?;
+    writer.write(batch)?;
+    writer.finish()?;
+    Ok(writer.into_inner()?)
+}
+
+/// Splits `len` items into parts of at most `limit` bytes. `encode` encodes a range of the
+/// items.
+///
+/// Most changes fit in one part, so the first try encodes all the items. If they do not fit,
+/// the size of that try gives the number of items for each part. Each part aims at 3/4 of the
+/// limit, and a part that is still too large splits in half.
+fn split(
+    len: usize,
+    limit: usize,
+    encode: impl Fn(Range<usize>) -> Result<Vec<u8>, EncodeError>,
+) -> Result<Vec<Vec<u8>>, EncodeError> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let all = encode(0..len)?;
+    if all.len() <= limit {
+        return Ok(vec![all]);
+    }
+    let target = limit / 4 * 3;
+    // A product that saturates gives parts that are too large, and they split in half.
+    let per_part = (len.saturating_mul(target) / all.len()).max(1);
+    drop(all);
+    let mut parts = Vec::new();
+    // The ranges still to encode, last range first.
+    let mut todo: Vec<Range<usize>> = (0..len)
+        .step_by(per_part)
+        .map(|start| start..len.min(start + per_part))
+        .rev()
+        .collect();
+    while let Some(range) = todo.pop() {
+        let bytes = encode(range.clone())?;
+        if bytes.len() <= limit {
+            parts.push(bytes);
+        } else if range.len() == 1 {
+            return Err(EncodeError::TooLarge {
+                bytes: bytes.len(),
+                limit,
+            });
+        } else {
+            let mid = range.start + range.len() / 2;
+            todo.push(mid..range.end);
+            todo.push(range.start..mid);
+        }
+    }
+    Ok(parts)
 }
 
 #[cfg(test)]
