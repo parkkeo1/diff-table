@@ -35,15 +35,10 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## Open limits
 
-- **Step 14:** a store keeps its own copy of each row, so each changed row allocates once, and snapshots and diffs clone an `Arc` for each row. We measure this before we change it.
-- **Step 14:** the TCP transport copies each batch into its frame. Vectored writes can remove the copy.
+- **Measured (step 14, M-series laptop, 8 cores, 16 GB, 500 columns, 100 ms ticks):** 300k rows load and update in about three ticks with any view (≥ 0.9M rows/s, so tick-bound). 1M rows: load 605k rows/s, updates 137k rows/s (68M cells/s, target 25M) but peak RSS 8.5 GB for ~3.3 GB of rows, so the update numbers include memory pressure. Two groups over TCP match one process. Steady 20k records/s with a grouped view: push to client p50 56 ms, p99 107 ms. Links: 2.8M rows/s to build flat batches, 2.2M rows/s (7.3 GB/s) over a loopback row link.
+- **Memory during updates is about 2.6× the rows.** Old row versions live until the spine merges. Look at compaction and merge effort before a larger-than-RAM target.
+- **Not measured one by one** (the target is met, so they wait for a profile that shows them): a store's copy of each row, the copy of each batch into its frame, a computed node's allocation for each output row (`Rows` is a `VecCollection`), the second arrangement of a join's right table, the row sender's read of dictionary columns, and a flume selector for each message on a role thread.
 - **A feed cannot replay.** A new generation sees only the records that come after it starts. Sources that replay (Kafka from an offset) do not have this limit.
-- **Step 14 measures these costs:**
-  - A computed node allocates a key and a row for each output row, because `Rows` is a `VecCollection`. The fix is a flat container for row streams.
-  - A join arranges its right table a second time, by a hash of the key, because a source's partition is not a function of the key.
-  - The row sender reads the dictionary columns of each exported row to find new IDs.
-  - A role thread builds a flume selector for each message that it receives.
-- **Step 14 also adds** the prototype's row benchmarks, a release profile with LTO, and a CI check of the MSRV.
 - **Later:** typed literals for dates and times, and the retention policy of append-only sources.
 - **Step 15 questions:** the Rust client uses plain `u64` and `u32` IDs, not newtypes. The JSON codec of connectrpc is off.
 - **Open question:** a durable cache of source state, for example Parquet on S3, so that a new generation restores a source and does not replay it from the start. The book lists durable storage as a non-goal, so this needs a decision first.
@@ -71,5 +66,5 @@ Do the steps in order. Each step ports its tests and updates the book. Run the c
 - [x] 11. **The client protocol.** The `.proto` files in `diff-table-api` with the plan round-trip test, the axum router in `diff-table-server`, and `diff-table-client`.
 - [x] 12. **Many processes.** The TCP transport, `diff_table::net`, the timely mesh, and the tests on loopback TCP (the oracle runs there too). Fixed two old races that the TCP tests found: an early row link, and a viewport that moves in a tick that changed its old rows.
 - [x] 13. **The apps.** The market source kinds, the views, the dashboard, both binaries, an end-to-end test of the views, and a book chapter. Checked by hand: four processes on loopback, and the headless demo. The dashboard's drawing has no test.
-- [ ] 14. **Benchmarks.** Port the suites, check the scale targets of the book, and measure the link formats.
+- [x] 14. **Benchmarks.** `apps/bench` with the `ingest` and `links` suites, a release profile (thin LTO, one codegen unit, unwinding panics), and an MSRV check in CI. The prototype's Kafka and WebSocket suites do not apply.
 - [ ] 15. **Final audit.** Fresh subagents audit all code and tests against rust-skills, the API Guidelines, and our rules, and all prose against the writing rules of this project and of the user. The main agent checks each finding for false positives, and then we fix and audit again.

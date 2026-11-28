@@ -28,6 +28,8 @@ An upsert source with 500 columns takes in 25 million cell writes each second. W
 
 We measure these targets with the feed, so the numbers show diff-table alone. A source kind for an external system adds its own cost, such as the cost to decode messages.
 
+The crate `diff-table-bench` in `apps/bench` measures them. Its `ingest` suite loads and updates a feed of a table with the column mix above, on one process or on worker groups over TCP. A phase ends when a client sees its last record, so the time covers the whole path to the client. Run it with `cargo bench -p diff-table-bench --bench ingest -- --help` to see its flags.
+
 ## Latency
 
 diff-table works in ticks. Each cluster sets its tick interval, from 100 ms for low latency to 500 ms for more throughput. A change reaches a client after the tick that holds it ends, so the tick interval is the main part of the latency.

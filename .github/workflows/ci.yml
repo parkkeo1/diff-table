@@ -34,6 +34,9 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+      # The MSRV is `rust-version` in Cargo.toml.
+      - name: Install the MSRV toolchain
+        run: rustup toolchain install 1.88 --profile minimal
       # The build of diff-table-api runs `buf build` on its proto files.
       - uses: bufbuild/buf-action@v1
         with:
@@ -45,3 +48,5 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Check the MSRV
+        run: cargo +1.88 check --workspace --all-targets --locked

@@ -1,0 +1,29 @@
+[package]
+name = "diff-table-bench"
+version = "0.1.0"
+description = "Benchmarks of diff-table: ingest throughput, latency, and the link formats."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+arrow-array = { workspace = true }
+arrow-ipc = { workspace = true }
+diff-table = { workspace = true }
+libc = { workspace = true }
+
+[dev-dependencies]
+clap = { workspace = true }
+
+[[bench]]
+name = "ingest"
+harness = false
+
+[[bench]]
+name = "links"
+harness = false
+
+[lints]
+workspace = true

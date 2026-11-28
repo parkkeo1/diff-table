@@ -753,6 +753,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "diff-table-bench"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-ipc",
+ "clap",
+ "diff-table",
+ "libc",
+]
+
+[[package]]
 name = "diff-table-book"
 version = "0.0.0"
 dependencies = [
