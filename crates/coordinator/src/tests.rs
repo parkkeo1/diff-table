@@ -312,7 +312,13 @@ fn bindings_get_cluster_ids_and_bound_events_go_to_their_session() {
     define_again(&mut c, b, plan);
     let values = min_of(3);
     for session in [a, b] {
-        c.request(session, ControlRequest::Subscribe { node });
+        c.request(
+            session,
+            ControlRequest::Subscribe {
+                node,
+                export: ExportId::new(3),
+            },
+        );
         c.request(
             session,
             ControlRequest::Bind {
@@ -324,9 +330,16 @@ fn bindings_get_cluster_ids_and_bound_events_go_to_their_session() {
     }
     let out = c.take_outputs();
     let cmds = commands(&out);
+    // Both sessions use the export ID 3, and the coordinator adds the session.
     assert!(matches!(
         &cmds[0],
-        Command::Export { session, scope: ExportScope::Bindings, .. } if *session == a
+        Command::Export { session, export, scope: ExportScope::Bindings, .. }
+            if *session == a && *export == ExportId::new(cluster_id(a, 3))
+    ));
+    assert!(matches!(
+        &cmds[2],
+        Command::Export { session, export, .. }
+            if *session == b && *export == ExportId::new(cluster_id(b, 3))
     ));
     let ids: Vec<BindingId> = cmds
         .iter()
@@ -397,7 +410,13 @@ fn closing_a_session_removes_its_bindings_exports_and_nodes() {
     let session = open(&mut c);
     let plan = with_min();
     let node = define(&mut c, session, plan);
-    c.request(session, ControlRequest::Subscribe { node });
+    c.request(
+        session,
+        ControlRequest::Subscribe {
+            node,
+            export: ExportId::new(3),
+        },
+    );
     let values = min_of(3);
     c.request(
         session,
@@ -627,4 +646,88 @@ fn measures_add_up_over_workers() {
         report(&mut c, Report::Done { worker, time: 6 });
     }
     assert_eq!(c.time(), 7);
+}
+
+#[test]
+fn the_catalog_lists_sources_and_built_published_nodes() {
+    let mut c = started();
+    let session = open(&mut c);
+    c.request(
+        session,
+        ControlRequest::Define {
+            request: RequestId::new(1),
+            plan: view(),
+            name: Some("big".into()),
+        },
+    );
+    let Some(Command::Build { node, .. }) = commands(&c.take_outputs()).pop() else {
+        panic!("a build command");
+    };
+    let list = |c: &mut Coordinator| {
+        c.request(
+            session,
+            ControlRequest::List {
+                request: RequestId::new(2),
+            },
+        );
+        match events(&c.take_outputs(), session).as_slice() {
+            [ControlEvent::Catalog { nodes, .. }] => nodes
+                .iter()
+                .map(|n| (n.name.clone(), n.node))
+                .collect::<Vec<_>>(),
+            other => panic!("a catalog, not {other:?}"),
+        }
+    };
+    // A published node that no worker has built yet has no schema, so it is not listed.
+    assert_eq!(list(&mut c), [("orders".to_string(), NodeId::new(0))]);
+    report(
+        &mut c,
+        Report::NodeBuilt {
+            node,
+            worker: 0,
+            result: Ok(node_schema(Vec::new())),
+        },
+    );
+    c.take_outputs();
+    assert_eq!(
+        list(&mut c),
+        [
+            ("big".to_string(), node),
+            ("orders".to_string(), NodeId::new(0))
+        ]
+    );
+}
+
+#[test]
+fn a_session_subscribes_to_a_node_once() {
+    let mut c = started();
+    let session = open(&mut c);
+    let node = define(&mut c, session, view());
+    let subscribe = |c: &mut Coordinator, export| {
+        c.request(
+            session,
+            ControlRequest::Subscribe {
+                node,
+                export: ExportId::new(export),
+            },
+        );
+        c.take_outputs()
+    };
+    assert_eq!(commands(&subscribe(&mut c, 1)).len(), 1);
+    let out = subscribe(&mut c, 2);
+    assert!(commands(&out).is_empty());
+    assert!(matches!(
+        events(&out, session).as_slice(),
+        [ControlEvent::Error { .. }]
+    ));
+    let out = subscribe(&mut c, 1 << 32);
+    assert!(commands(&out).is_empty());
+    assert!(matches!(
+        events(&out, session).as_slice(),
+        [ControlEvent::Error { .. }]
+    ));
+    // After an unsubscribe, a new export ID subscribes again.
+    c.request(session, ControlRequest::Unsubscribe { node });
+    c.take_outputs();
+    assert_eq!(commands(&subscribe(&mut c, 2)).len(), 1);
 }

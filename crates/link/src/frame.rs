@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::batch::{BatchError, FlatBatch};
 use crate::cluster::{FromGroup, ToGroup};
 use crate::control::{ControlEvent, ControlRequest};
-use crate::ids::{NodeId, Time};
+use crate::ids::{ExportId, Time};
 use crate::rows::{RowHello, RowMessage};
 
 /// The first bytes of every [`Hello`].
@@ -145,7 +145,7 @@ const STRINGS: u8 = 0;
 const ROWS: u8 = 1;
 const PROGRESS: u8 = 2;
 
-/// A row message is a tag byte and then its body. The body of `Rows` is the node ID and then
+/// A row message is a tag byte and then its body. The body of `Rows` is the export ID and then
 /// the bytes of the batch, so a reader takes the batch as a slice of the frame, with no copy.
 impl Message for RowMessage {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -157,14 +157,14 @@ impl Message for RowMessage {
                 out.push(STRINGS);
                 encode_postcard(&(dictionary, entries), out);
             }
-            Self::Rows { node, batch } => {
+            Self::Rows { export, batch } => {
                 out.push(ROWS);
-                out.extend_from_slice(&node.get().to_le_bytes());
+                out.extend_from_slice(&export.get().to_le_bytes());
                 out.extend_from_slice(batch.as_bytes());
             }
-            Self::Progress { node, upto } => {
+            Self::Progress { export, upto } => {
                 out.push(PROGRESS);
-                encode_postcard(&(node, upto), out);
+                encode_postcard(&(export, upto), out);
             }
         }
     }
@@ -185,13 +185,13 @@ impl Message for RowMessage {
                 if frame.len() < 8 {
                     return Err(FrameError::Batch(BatchError::Short));
                 }
-                let node = NodeId::new(frame.get_u64_le());
+                let export = ExportId::new(frame.get_u64_le());
                 let batch = FlatBatch::from_bytes(frame).map_err(FrameError::Batch)?;
-                Ok(Self::Rows { node, batch })
+                Ok(Self::Rows { export, batch })
             }
             PROGRESS => {
-                let (node, upto): (NodeId, Time) = decode_postcard(&frame)?;
-                Ok(Self::Progress { node, upto })
+                let (export, upto): (ExportId, Time) = decode_postcard(&frame)?;
+                Ok(Self::Progress { export, upto })
             }
             tag => Err(FrameError::Tag(tag)),
         }
@@ -344,7 +344,7 @@ mod tests {
         let mut b = BatchBuilder::new();
         b.push(b"key", b"row", 5, -1);
         round_trip(&RowMessage::Rows {
-            node: NodeId::new(9),
+            export: ExportId::new(9),
             batch: b.finish(),
         });
         round_trip(&RowMessage::Strings {
@@ -352,7 +352,7 @@ mod tests {
             entries: vec![(0, Arc::from(&b"east"[..])), (1, Arc::from(&b"west"[..]))],
         });
         round_trip(&RowMessage::Progress {
-            node: NodeId::new(9),
+            export: ExportId::new(9),
             upto: 12,
         });
     }
@@ -362,7 +362,7 @@ mod tests {
         let mut out = Vec::new();
         for n in 0..3 {
             let m = RowMessage::Progress {
-                node: NodeId::new(n),
+                export: ExportId::new(n),
                 upto: n,
             };
             write_frame(&mut out, &m, 1024).expect("small");
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(
             got[2],
             RowMessage::Progress {
-                node: NodeId::new(2),
+                export: ExportId::new(2),
                 upto: 2
             }
         );

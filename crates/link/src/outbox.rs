@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use rustc_hash::FxHashMap;
 
 use crate::batch::{BatchBuilder, FlatBatch};
-use crate::ids::{NodeId, Time};
+use crate::ids::{ExportId, Time};
 use crate::rows::RowMessage;
 
 /// The limits of an outbox.
@@ -13,7 +13,7 @@ use crate::rows::RowMessage;
 pub struct OutboxConfig {
     /// The most bytes that can wait. Past this limit, the worker group closes the row link.
     pub limit: usize,
-    /// The bytes of one node that start a merge of its batches.
+    /// The bytes of one export that start a merge of its batches.
     pub compact_at: usize,
     /// The size of the batches that a merge makes.
     pub batch_bytes: usize,
@@ -35,37 +35,37 @@ impl Default for OutboxConfig {
 /// the view server reads them. While the view server keeps up, a message goes out as it came
 /// in, with no work. While it falls behind, the outbox merges what waits:
 ///
-/// - It merges the waiting batches of a node into new batches. The diffs of the same key, row,
+/// - It merges the waiting batches of an export into new batches. The diffs of the same key, row,
 ///   and time add up, and a change whose diffs add up to zero goes away.
-/// - It keeps only the latest progress of each node.
+/// - It keeps only the latest progress of each export.
 ///
-/// So the outbox holds about one entry for each row of the subscribed nodes, not one entry for
+/// So the outbox holds about one entry for each row of the subscriptions, not one entry for
 /// each change.
 ///
 /// The outbox gives messages in an order that a view server can apply. Strings come first. The
-/// batches of a node come in the order that they came in, and the progress of the node comes
-/// after them. A merge never moves a change across the waiting progress of its node: the
+/// batches of an export come in the order that they came in, and the progress of the export comes
+/// after them. A merge never moves a change across the waiting progress of its export: the
 /// changes before that progress take one time below it, and the later changes keep their
 /// times. So a view server sees the same rows at each progress as it would with no merge.
 #[derive(Debug)]
 pub struct Outbox {
     config: OutboxConfig,
     strings: VecDeque<RowMessage>,
-    nodes: FxHashMap<NodeId, Pending>,
-    /// The nodes with waiting messages, each once, in the order to serve them.
-    order: VecDeque<NodeId>,
+    exports: FxHashMap<ExportId, Pending>,
+    /// The exports with waiting messages, each once, in the order to serve them.
+    order: VecDeque<ExportId>,
     bytes: usize,
     builder: BatchBuilder,
 }
 
-/// The waiting messages of one node.
+/// The waiting messages of one export.
 #[derive(Debug, Default)]
 struct Pending {
     batches: VecDeque<FlatBatch>,
     bytes: usize,
     progress: Option<Time>,
     /// The bytes that start the next merge. They grow after each merge, so the merges of a
-    /// node that has many distinct rows cost little in total.
+    /// export that has many distinct rows cost little in total.
     compact_at: usize,
 }
 
@@ -92,7 +92,7 @@ impl Outbox {
         Self {
             config,
             strings: VecDeque::new(),
-            nodes: FxHashMap::default(),
+            exports: FxHashMap::default(),
             order: VecDeque::new(),
             bytes: 0,
             builder: BatchBuilder::new(),
@@ -113,8 +113,8 @@ impl Outbox {
 
     /// Adds a message.
     ///
-    /// The progress of a node must not go back, and a batch of a node must not have changes
-    /// before the latest progress of the node. A worker group that follows the frontiers of its
+    /// The progress of an export must not go back, and a batch of an export must not have changes
+    /// before the latest progress of the export. A worker group that follows the frontiers of its
     /// workers keeps these rules.
     ///
     /// # Errors
@@ -128,22 +128,22 @@ impl Outbox {
                 self.strings.push_back(message);
                 self.bytes += len;
             }
-            RowMessage::Rows { node, batch } => {
+            RowMessage::Rows { export, batch } => {
                 if batch.is_empty() {
                     return Ok(());
                 }
                 let compact_at = self.config.compact_at;
-                let pending = self.pending(node);
+                let pending = self.pending(export);
                 pending.batches.push_back(batch);
                 pending.bytes += len;
                 self.bytes += len;
-                let p = &self.nodes[&node];
+                let p = &self.exports[&export];
                 if p.batches.len() > 1 && p.bytes >= p.compact_at.max(compact_at) {
-                    self.compact(node);
+                    self.compact(export);
                 }
             }
-            RowMessage::Progress { node, upto } => {
-                let pending = self.pending(node);
+            RowMessage::Progress { export, upto } => {
+                let pending = self.pending(export);
                 let first = pending.progress.is_none();
                 pending.progress = Some(pending.progress.map_or(upto, |p| p.max(upto)));
                 if first {
@@ -166,43 +166,46 @@ impl Outbox {
             self.bytes -= message.byte_len();
             return Some(message);
         }
-        let node = self.order.pop_front()?;
+        let export = self.order.pop_front()?;
         let pending = self
-            .nodes
-            .get_mut(&node)
-            .expect("a node in the order waits");
+            .exports
+            .get_mut(&export)
+            .expect("an export in the order waits");
         let message = if let Some(batch) = pending.batches.pop_front() {
             let len = batch.as_bytes().len();
             pending.bytes -= len;
             self.bytes -= len;
-            RowMessage::Rows { node, batch }
+            RowMessage::Rows { export, batch }
         } else {
-            let upto = pending.progress.take().expect("a node in the order waits");
-            self.bytes -= RowMessage::Progress { node, upto }.byte_len();
-            RowMessage::Progress { node, upto }
+            let upto = pending
+                .progress
+                .take()
+                .expect("an export in the order waits");
+            self.bytes -= RowMessage::Progress { export, upto }.byte_len();
+            RowMessage::Progress { export, upto }
         };
         if pending.is_empty() {
-            self.nodes.remove(&node);
+            self.exports.remove(&export);
         } else {
-            // Serve the other nodes before the next message of this node.
-            self.order.push_back(node);
+            // Serve the other exports before the next message of this export.
+            self.order.push_back(export);
         }
         Some(message)
     }
 
-    /// Returns the waiting messages of `node`, and puts the node in the order if it was not
+    /// Returns the waiting messages of `export`, and puts the export in the order if it was not
     /// there.
-    fn pending(&mut self, node: NodeId) -> &mut Pending {
-        let pending = self.nodes.entry(node).or_default();
+    fn pending(&mut self, export: ExportId) -> &mut Pending {
+        let pending = self.exports.entry(export).or_default();
         if pending.is_empty() {
-            self.order.push_back(node);
+            self.order.push_back(export);
         }
         pending
     }
 
-    /// Merges the waiting batches of `node`.
-    fn compact(&mut self, node: NodeId) {
-        let pending = self.nodes.get_mut(&node).expect("the node waits");
+    /// Merges the waiting batches of `export`.
+    fn compact(&mut self, export: ExportId) {
+        let pending = self.exports.get_mut(&export).expect("the export waits");
         let batches = std::mem::take(&mut pending.batches);
         let bound = pending.progress;
         // Changes before the waiting progress all apply at that progress, so they take one
@@ -260,8 +263,8 @@ impl Outbox {
         pending.bytes = bytes;
         pending.compact_at = 2 * bytes;
         if pending.is_empty() {
-            self.nodes.remove(&node);
-            self.order.retain(|n| *n != node);
+            self.exports.remove(&export);
+            self.order.retain(|n| *n != export);
         }
     }
 }
@@ -276,20 +279,20 @@ mod tests {
 
     use super::*;
 
-    fn rows(node: u64, changes: &[(u8, u8, Time, i64)]) -> RowMessage {
+    fn rows(export: u64, changes: &[(u8, u8, Time, i64)]) -> RowMessage {
         let mut b = BatchBuilder::new();
         for &(k, r, t, d) in changes {
             b.push(&[k], &[r], t, d);
         }
         RowMessage::Rows {
-            node: NodeId::new(node),
+            export: ExportId::new(export),
             batch: b.finish(),
         }
     }
 
-    fn progress(node: u64, upto: Time) -> RowMessage {
+    fn progress(export: u64, upto: Time) -> RowMessage {
         RowMessage::Progress {
-            node: NodeId::new(node),
+            export: ExportId::new(export),
             upto,
         }
     }
@@ -379,7 +382,7 @@ mod tests {
         proptest::collection::vec(step, 0..60)
     }
 
-    /// A view server: it applies the changes of a node before each progress of the node.
+    /// A view server: it applies the changes of an export before each progress of the export.
     #[derive(Default)]
     struct Reader {
         applied: BTreeMap<(u64, u8, u8), i64>,
@@ -387,35 +390,35 @@ mod tests {
     }
 
     impl Reader {
-        /// Takes a message. On progress, it returns the node and the time.
+        /// Takes a message. On progress, it returns the export and the time.
         fn take(&mut self, m: RowMessage) -> Option<(u64, Time)> {
             match m {
-                RowMessage::Rows { node, batch } => {
+                RowMessage::Rows { export, batch } => {
                     for (k, r, t, d) in batch.iter() {
-                        self.waiting.push((node.get(), k[0], r[0], t, d));
+                        self.waiting.push((export.get(), k[0], r[0], t, d));
                     }
                     None
                 }
-                RowMessage::Progress { node, upto } => {
-                    let node = node.get();
+                RowMessage::Progress { export, upto } => {
+                    let export = export.get();
                     let applied = &mut self.applied;
                     self.waiting.retain(|&(n, k, r, t, d)| {
-                        let apply = n == node && t < upto;
+                        let apply = n == export && t < upto;
                         if apply {
                             *applied.entry((n, k, r)).or_default() += d;
                         }
                         !apply
                     });
-                    Some((node, upto))
+                    Some((export, upto))
                 }
                 RowMessage::Strings { .. } => None,
             }
         }
 
-        fn rows_of(&self, node: u64) -> BTreeMap<(u8, u8), i64> {
+        fn rows_of(&self, export: u64) -> BTreeMap<(u8, u8), i64> {
             self.applied
                 .iter()
-                .filter(|&(&(n, _, _), &d)| n == node && d != 0)
+                .filter(|&(&(n, _, _), &d)| n == export && d != 0)
                 .map(|(&(_, k, r), &d)| ((k, r), d))
                 .collect()
         }
@@ -424,13 +427,13 @@ mod tests {
     fn check(config: OutboxConfig, steps: Vec<Step>) -> Result<(), TestCaseError> {
         let mut outbox = Outbox::new(config);
         let mut reader = Reader::default();
-        // What the worker group sent: every change, and the frontier of each node.
+        // What the worker group sent: every change, and the frontier of each export.
         let mut sent: Vec<(u64, u8, u8, Time, i64)> = Vec::new();
         let mut frontier = [0u64; 3];
-        let truth = |sent: &[(u64, u8, u8, Time, i64)], node: u64, upto: Time| {
+        let truth = |sent: &[(u64, u8, u8, Time, i64)], export: u64, upto: Time| {
             let mut m = BTreeMap::new();
             for &(n, k, r, t, d) in sent {
-                if n == node && t < upto {
+                if n == export && t < upto {
                     *m.entry((k, r)).or_insert(0) += d;
                 }
             }
@@ -441,26 +444,26 @@ mod tests {
                        sent: &[(u64, u8, u8, Time, i64)],
                        reader: &mut Reader|
          -> Result<(), TestCaseError> {
-            if let Some((node, upto)) = reader.take(m) {
-                prop_assert_eq!(reader.rows_of(node), truth(sent, node, upto));
+            if let Some((export, upto)) = reader.take(m) {
+                prop_assert_eq!(reader.rows_of(export), truth(sent, export, upto));
             }
             Ok(())
         };
         for step in steps {
             match step {
-                Step::Rows(node, changes) => {
-                    let f = frontier[usize::try_from(node).expect("small")];
+                Step::Rows(export, changes) => {
+                    let f = frontier[usize::try_from(export).expect("small")];
                     let changes: Vec<_> = changes
                         .into_iter()
                         .map(|(k, r, t, d)| (k, r, f + t, d))
                         .collect();
-                    sent.extend(changes.iter().map(|&(k, r, t, d)| (node, k, r, t, d)));
-                    outbox.push(rows(node, &changes)).expect("no limit");
+                    sent.extend(changes.iter().map(|&(k, r, t, d)| (export, k, r, t, d)));
+                    outbox.push(rows(export, &changes)).expect("no limit");
                 }
-                Step::Progress(node, by) => {
-                    let f = &mut frontier[usize::try_from(node).expect("small")];
+                Step::Progress(export, by) => {
+                    let f = &mut frontier[usize::try_from(export).expect("small")];
                     *f += by;
-                    outbox.push(progress(node, *f)).expect("no limit");
+                    outbox.push(progress(export, *f)).expect("no limit");
                 }
                 Step::Pop(n) => {
                     for _ in 0..n {

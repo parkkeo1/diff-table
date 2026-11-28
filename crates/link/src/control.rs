@@ -7,7 +7,7 @@ use diff_table_data::Schema;
 use diff_table_plan::{BindingId, BindingValues, ParamDef, Plan};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{Generation, GroupId, NodeId, RequestId, SessionId, Time};
+use crate::ids::{ExportId, Generation, GroupId, NodeId, RequestId, SessionId, Time};
 
 /// A request from a view server to the coordinator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +16,11 @@ pub enum ControlRequest {
     Open {
         /// A name of the view server, for logs and metrics.
         view_server: String,
+    },
+    /// Lists the catalog: the source nodes and the published nodes.
+    List {
+        /// The number of the request, for the answer.
+        request: RequestId,
     },
     /// Defines a node from a plan, or finds the node with an equal plan key. With a name, the
     /// coordinator publishes the node under that name.
@@ -33,9 +38,13 @@ pub enum ControlRequest {
         node: NodeId,
     },
     /// Sends the rows of the node on the row links: a snapshot, then the changes of each tick.
+    /// A session can subscribe to a node once at a time.
     Subscribe {
         /// The node.
         node: NodeId,
+        /// The view server's ID for the subscription, below 2^32. It must be new in the
+        /// session, so that the rows of an old subscription do not mix with the new rows.
+        export: ExportId,
     },
     /// Stops the rows of the node.
     Unsubscribe {
@@ -71,6 +80,13 @@ pub enum ControlEvent {
         generation: Generation,
         /// The row address of each worker group, in the order of their IDs.
         groups: Vec<GroupAddress>,
+    },
+    /// The answer to a list request.
+    Catalog {
+        /// The number of the request.
+        request: RequestId,
+        /// The source nodes and the published nodes, in the order of their names.
+        nodes: Vec<PublishedNode>,
     },
     /// The answer to a define request.
     Defined {
@@ -110,6 +126,17 @@ pub enum ControlEvent {
         /// The first time that has the rows of the binding.
         time: Time,
     },
+}
+
+/// A node of the catalog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublishedNode {
+    /// The name of the node.
+    pub name: String,
+    /// The node.
+    pub node: NodeId,
+    /// The output of the node.
+    pub schema: NodeSchema,
 }
 
 /// Where a view server reaches a worker group for its row link.

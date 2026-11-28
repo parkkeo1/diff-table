@@ -31,7 +31,7 @@ mod rows;
 
 pub use batch::{BatchBuilder, BatchError, FlatBatch};
 pub use cluster::{Command, Dataflow, ExportScope, FromGroup, Measure, Member, Report, ToGroup};
-pub use control::{ControlEvent, ControlRequest, GroupAddress, NodeSchema};
+pub use control::{ControlEvent, ControlRequest, GroupAddress, NodeSchema, PublishedNode};
 pub use ids::{ExportId, Generation, GroupId, NodeId, RequestId, SessionId, Time};
 pub use outbox::{Outbox, OutboxConfig, OverLimit};
 pub use rows::{RowHello, RowMessage};

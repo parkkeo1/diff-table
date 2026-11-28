@@ -28,6 +28,7 @@ A view server opens one **compute session** on its control link. The coordinator
 
 In the session, the view server sends these requests:
 
+- **List** the catalog: the source nodes and the published nodes.
 - **Define** a node from a plan, or find the node that has an equal plan key.
 - **Release** a node that the view server does not use any more.
 - **Subscribe** to the rows of a node, or **unsubscribe**.
@@ -52,10 +53,12 @@ A view server opens one row link to each worker group of the generation. All the
 The worker group sends three kinds of message on a row link:
 
 - **Strings** give the text of dictionary IDs that the view server has not seen yet.
-- **Rows** give a batch of changes to one node.
-- **Progress** says that the worker group sent all the changes to one node before a time.
+- **Rows** give a batch of changes for one export.
+- **Progress** says that the worker group sent all the changes of one export before a time.
 
 The view server sends only one message: the first one, which names its compute session and the generation.
+
+The messages name the export, not the node. The view server gives each subscription a new ID, and the coordinator adds the session to it, as it does for bindings. Suppose that a view server stops a subscription and then subscribes to the same node again. The rows of the old export can still be on the link. The view server finds them by their export ID, and it drops them. So they never mix with the new snapshot.
 
 ## The path of rows
 

@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use diff_table_data::{Dictionaries, DictionaryId};
 use diff_table_link::channel::RowServer;
 use diff_table_link::{
-    ExportId, FlatBatch, Generation, NodeId, Outbox, OutboxConfig, RowHello, RowMessage, SessionId,
+    ExportId, FlatBatch, Generation, Outbox, OutboxConfig, RowHello, RowMessage, SessionId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -37,7 +37,6 @@ pub(crate) enum ToSender {
     Open {
         export: ExportId,
         session: SessionId,
-        node: NodeId,
     },
     /// A batch of changes of an export, with the dictionary IDs in its rows that this worker
     /// has not sent for the export yet.
@@ -164,7 +163,6 @@ struct Session {
 /// An export of one node to one session.
 struct Export {
     session: SessionId,
-    node: NodeId,
     /// The workers that hold a part of the export.
     open: usize,
     /// The time that each worker of the group passed.
@@ -186,11 +184,7 @@ impl Hub {
 
     fn apply(&mut self, message: ToSender) {
         match message {
-            ToSender::Open {
-                export,
-                session,
-                node,
-            } => self.open(export, session, node),
+            ToSender::Open { export, session } => self.open(export, session),
             ToSender::Rows { export, batch, ids } => self.rows(export, batch, &ids),
             ToSender::Upto {
                 export,
@@ -210,7 +204,7 @@ impl Hub {
         }
     }
 
-    fn open(&mut self, export: ExportId, session: SessionId, node: NodeId) {
+    fn open(&mut self, export: ExportId, session: SessionId) {
         if self.ended.contains(&session) {
             return;
         }
@@ -220,7 +214,6 @@ impl Hub {
             .entry(export)
             .or_insert_with(|| Export {
                 session,
-                node,
                 open: 0,
                 upto: vec![0; workers],
                 sent: 0,
@@ -280,7 +273,7 @@ impl Hub {
         let Some(e) = self.exports.get(&export) else {
             return;
         };
-        let (id, node) = (e.session, e.node);
+        let id = e.session;
         let Some(session) = self.sessions.get_mut(&id) else {
             return;
         };
@@ -314,7 +307,7 @@ impl Hub {
                 entries,
             })
             .collect();
-        messages.push(RowMessage::Rows { node, batch });
+        messages.push(RowMessage::Rows { export, batch });
         self.push(id, messages);
     }
 
@@ -333,8 +326,14 @@ impl Hub {
         let least = e.upto.iter().copied().min().unwrap_or(0);
         if least > e.sent {
             e.sent = least;
-            let (id, node) = (e.session, e.node);
-            self.push(id, vec![RowMessage::Progress { node, upto: least }]);
+            let id = e.session;
+            self.push(
+                id,
+                vec![RowMessage::Progress {
+                    export,
+                    upto: least,
+                }],
+            );
         }
     }
 
@@ -438,7 +437,7 @@ mod tests {
             .expect("the test adds it")
             .intern(b"east")
             .expect("a local dictionary interns");
-        let (session, export, node) = (SessionId::new(7), ExportId::new(1), NodeId::new(2));
+        let (session, export) = (SessionId::new(7), ExportId::new(1));
         let (view_server, worker_group) = channel::bounded::<RowHello, RowMessage>(16);
         let hello = RowHello {
             session,
@@ -446,11 +445,7 @@ mod tests {
         };
         hub.apply(ToSender::Attach(hello, worker_group));
         for _ in 0..2 {
-            hub.apply(ToSender::Open {
-                export,
-                session,
-                node,
-            });
+            hub.apply(ToSender::Open { export, session });
         }
         hub.apply(ToSender::Rows {
             export,
@@ -483,7 +478,7 @@ mod tests {
         assert!(matches!(&got[1], RowMessage::Rows { batch, .. } if batch.key(0) == b"a"));
         assert!(matches!(&got[2], RowMessage::Rows { batch, .. } if batch.key(0) == b"b"));
         // Worker 4 passed 1 and worker 5 passed 3, so the group passed 1.
-        assert_eq!(got[3], RowMessage::Progress { node, upto: 1 });
+        assert_eq!(got[3], RowMessage::Progress { export, upto: 1 });
         hub.apply(ToSender::EndSession(session));
         // The writer stops and drops its end of the link.
         assert!(view_server.recv().is_err());

@@ -46,6 +46,11 @@ id!(
 
 id!(
     /// An export: the dataflow that sends the rows of one node to one compute session.
+    ///
+    /// The view server picks its own ID for each subscription, below 2^32. The coordinator
+    /// puts the session in the high 32 bits, so that the ID is unique in the cluster. Row
+    /// messages carry this cluster ID. So a view server knows the export of each row message,
+    /// and it drops the messages of an export that it no longer has.
     ExportId(u64)
 );
 

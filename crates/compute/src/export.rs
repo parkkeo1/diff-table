@@ -13,7 +13,7 @@
 //! so the export seeks to them, and it copies or changes no key.
 
 use diff_table_data::{DictionaryId, Layout};
-use diff_table_link::{BatchBuilder, ExportId, ExportScope, NodeId, SessionId};
+use diff_table_link::{BatchBuilder, ExportId, ExportScope, SessionId};
 use differential_dataflow::operators::arrange::arrangement::Arranged;
 use differential_dataflow::trace::{Cursor, Navigable};
 use rustc_hash::FxHashSet;
@@ -35,7 +35,6 @@ const BATCH_BYTES: usize = 1 << 20;
 pub(crate) struct ExportSpec {
     pub(crate) export: ExportId,
     pub(crate) session: SessionId,
-    pub(crate) node: NodeId,
     pub(crate) scope: ExportScope,
     /// The layout of the rows of the node.
     pub(crate) layout: Layout,
@@ -108,7 +107,6 @@ pub(crate) fn export(
     let ExportSpec {
         export,
         session,
-        node,
         scope,
         layout,
         worker,
@@ -122,11 +120,7 @@ pub(crate) fn export(
         ids: Vec::new(),
         upto: 0,
     };
-    out.send(ToSender::Open {
-        export,
-        session,
-        node,
-    });
+    out.send(ToSender::Open { export, session });
     let prefix = match scope {
         ExportScope::All => None,
         ExportScope::Bindings => Some(session.get().to_be_bytes()),

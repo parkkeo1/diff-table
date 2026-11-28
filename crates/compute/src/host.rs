@@ -467,7 +467,6 @@ impl NodeHost {
         let spec = ExportSpec {
             export: export_id,
             session,
-            node,
             scope,
             layout: Layout::new(state.schema.encodings()),
             worker: self.index,

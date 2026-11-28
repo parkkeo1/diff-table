@@ -61,8 +61,8 @@ use std::time::Duration;
 use diff_table_data::{Dictionaries, Dictionary, Schema};
 use diff_table_link::{
     Command, ControlEvent, ControlRequest, Dataflow, ExportId, ExportScope, FromGroup, Generation,
-    GroupAddress, GroupId, Measure, Member, NodeId, NodeSchema, Report, RequestId, SessionId, Time,
-    ToGroup,
+    GroupAddress, GroupId, Measure, Member, NodeId, NodeSchema, PublishedNode, Report, RequestId,
+    SessionId, Time, ToGroup,
 };
 use diff_table_plan::{BindingId, BindingValues, Catalog, Checker, Plan, PlanKey, Table};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -148,13 +148,18 @@ pub struct NodeMeasure {
     pub records: i64,
 }
 
-/// The bits of a cluster binding ID that hold the binding ID of its view server. The session
-/// is in the bits above them.
+/// The bits of a cluster binding ID or export ID that hold the view server's own ID. The
+/// session is in the bits above them.
 const LOCAL_BITS: u32 = 32;
+
+/// Returns the cluster ID of the view server's ID `local` in `session`.
+fn cluster_id(session: SessionId, local: u64) -> u64 {
+    u64::from(session.get()) << LOCAL_BITS | local
+}
 
 /// Returns the cluster ID of the binding `local` of `session`.
 fn cluster_binding(session: SessionId, local: BindingId) -> BindingId {
-    BindingId::new(u64::from(session.get()) << LOCAL_BITS | local.get())
+    BindingId::new(cluster_id(session, local.get()))
 }
 
 /// Returns the session and the binding ID of its view server of a cluster binding ID.
@@ -247,7 +252,6 @@ pub struct Coordinator {
     failed: FxHashMap<PlanKey, String>,
     next_node: u64,
     exports: FxHashMap<ExportId, Export>,
-    next_export: u64,
     sessions: BTreeMap<SessionId, Session>,
     next_session: u32,
     /// The time that each worker passed in this generation.
@@ -299,7 +303,6 @@ impl Coordinator {
             failed: FxHashMap::default(),
             next_node: 0,
             exports: FxHashMap::default(),
-            next_export: 0,
             sessions: BTreeMap::new(),
             next_session: 0,
             done: Vec::new(),
@@ -589,7 +592,8 @@ impl Coordinator {
                 name,
             } => self.define(session, request, plan, name),
             ControlRequest::Release { node } => self.release(session, node),
-            ControlRequest::Subscribe { node } => self.subscribe(session, node),
+            ControlRequest::List { request } => self.list(session, request),
+            ControlRequest::Subscribe { node, export } => self.subscribe(session, node, export),
             ControlRequest::Unsubscribe { node } => self.unsubscribe(session, node),
             ControlRequest::Bind {
                 node,
@@ -737,7 +741,33 @@ impl Coordinator {
         }
     }
 
-    fn subscribe(&mut self, session: SessionId, node: NodeId) {
+    /// Answers with the source nodes and the built published nodes, in the order of their
+    /// names.
+    fn list(&mut self, session: SessionId, request: RequestId) {
+        let mut nodes: Vec<PublishedNode> = self
+            .names
+            .iter()
+            .filter_map(|(name, id)| {
+                Some(PublishedNode {
+                    name: name.clone(),
+                    node: *id,
+                    schema: self.nodes.get(id)?.schema.clone()?,
+                })
+            })
+            .collect();
+        nodes.sort_by(|a, b| a.name.cmp(&b.name));
+        self.send(session, ControlEvent::Catalog { request, nodes });
+    }
+
+    /// Subscribes `session` to `node`, with the view server's ID `local` for the export.
+    fn subscribe(&mut self, session: SessionId, node: NodeId, local: ExportId) {
+        if local.get() >> LOCAL_BITS != 0 {
+            return self.error(
+                session,
+                format!("the export ID {local} is not below 2^{LOCAL_BITS}"),
+            );
+        }
+        let export = ExportId::new(cluster_id(session, local.get()));
         let Some(n) = self.nodes.get_mut(&node) else {
             return self.error(session, format!("the node {node} does not run"));
         };
@@ -749,17 +779,22 @@ impl Coordinator {
         } else {
             ExportScope::All
         };
-        n.holders.insert(session);
-        let s = self
-            .sessions
-            .get_mut(&session)
-            .expect("the session is open");
+        let s = self.sessions.get(&session).expect("the session is open");
         if s.exports.contains_key(&node) {
-            return;
+            return self.error(
+                session,
+                format!("the session subscribes to the node {node} already"),
+            );
         }
-        let export = ExportId::new(self.next_export);
-        self.next_export += 1;
-        s.exports.insert(node, export);
+        if self.exports.contains_key(&export) {
+            return self.error(session, format!("the export ID {local} is in use"));
+        }
+        n.holders.insert(session);
+        self.sessions
+            .get_mut(&session)
+            .expect("the session is open")
+            .exports
+            .insert(node, export);
         self.exports.insert(export, Export { session, node });
         self.broadcast(Command::Export {
             export,

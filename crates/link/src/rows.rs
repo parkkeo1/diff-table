@@ -8,7 +8,7 @@ use diff_table_data::DictionaryId;
 use serde::{Deserialize, Serialize};
 
 use crate::batch::FlatBatch;
-use crate::ids::{Generation, NodeId, SessionId, Time};
+use crate::ids::{ExportId, Generation, SessionId, Time};
 
 /// The first and only message of a view server on a row link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,17 +31,17 @@ pub enum RowMessage {
         /// Each ID with its string.
         entries: Vec<(u32, Arc<[u8]>)>,
     },
-    /// Changes to the rows of a node.
+    /// Changes to the rows of the node of an export.
     Rows {
-        /// The node.
-        node: NodeId,
+        /// The export, with its cluster ID.
+        export: ExportId,
         /// The changes.
         batch: FlatBatch,
     },
-    /// The worker group sent all the changes to a node before a time.
+    /// The worker group sent all the changes of an export before a time.
     Progress {
-        /// The node.
-        node: NodeId,
+        /// The export, with its cluster ID.
+        export: ExportId,
         /// The time. All the changes before it are sent.
         upto: Time,
     },
