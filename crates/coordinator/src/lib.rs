@@ -608,6 +608,22 @@ impl Coordinator {
             Ok(ty) => ty,
             Err(e) => return reject(self, e.to_string()),
         };
+        // A plan that only reads a node by its name is that node. So a view server finds a
+        // source or a published node, also one with parameters, as it finds any other node.
+        if let Table::Source { name: read } = &plan.root
+            && plan.params.is_empty()
+        {
+            let node = self.names[read];
+            if name.is_some() && name != self.nodes[&node].name {
+                return reject(
+                    self,
+                    format!(
+                        "the plan only reads {read:?}, so it cannot publish it under another name"
+                    ),
+                );
+            }
+            return self.hold(session, request, node);
+        }
         let mut names = Vec::new();
         source_names(&plan.root, &mut names);
         let mut inputs = Vec::with_capacity(names.len());
@@ -675,6 +691,12 @@ impl Coordinator {
             n.name = Some(name);
             n.pinned = true;
         }
+        self.hold(session, request, node);
+    }
+
+    /// Adds `session` to the holders of `node`, and answers its define request when the node
+    /// has its schema.
+    fn hold(&mut self, session: SessionId, request: RequestId, node: NodeId) {
         let n = self.nodes.get_mut(&node).expect("the node runs");
         n.holders.insert(session);
         match n.schema.clone() {

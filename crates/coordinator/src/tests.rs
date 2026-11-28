@@ -732,3 +732,45 @@ fn a_session_subscribes_to_a_node_once() {
     c.take_outputs();
     assert_eq!(commands(&subscribe(&mut c, 2)).len(), 1);
 }
+
+#[test]
+fn a_plan_that_only_reads_a_node_is_that_node() {
+    let mut c = started();
+    let session = open(&mut c);
+    let node = define(&mut c, session, with_min());
+    // Publish the node with parameters, which no plan can read.
+    c.request(
+        session,
+        ControlRequest::Define {
+            request: RequestId::new(2),
+            plan: with_min(),
+            name: Some("pages".into()),
+        },
+    );
+    c.take_outputs();
+    let read = |c: &mut Coordinator, name: &str, publish: Option<&str>| {
+        c.request(
+            session,
+            ControlRequest::Define {
+                request: RequestId::new(3),
+                plan: Plan::new("read", source(name)),
+                name: publish.map(Into::into),
+            },
+        );
+        let out = c.take_outputs();
+        assert!(commands(&out).is_empty(), "nothing is built");
+        events(&out, session)
+    };
+    assert!(matches!(
+        read(&mut c, "pages", None).as_slice(),
+        [ControlEvent::Defined { node: n, schema, .. }] if *n == node && schema.bound
+    ));
+    assert!(matches!(
+        read(&mut c, "orders", Some("orders")).as_slice(),
+        [ControlEvent::Defined { node: n, .. }] if *n == NodeId::new(0)
+    ));
+    assert!(matches!(
+        read(&mut c, "orders", Some("copy")).as_slice(),
+        [ControlEvent::Rejected { .. }]
+    ));
+}

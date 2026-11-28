@@ -35,7 +35,7 @@ The source kinds of the first version are **upsert sources**. An upsert source k
 
 ## The catalog and published names
 
-The **catalog** lists the nodes that users can read, with the schema of each one. Every source node is in the catalog. You add a view node to the catalog when you give it a **published name**. A plan can then read the node by that name, and the node stays in place even when no session uses it.
+The **catalog** lists the nodes that users can read, with the schema of each one. Every source node is in the catalog. You add a view node to the catalog when you give it a **published name**. A plan can then read the node by that name, and the node stays in place even when no session uses it. A plan that only reads a node by its name is that node, so a client finds a source or a published node by defining such a plan.
 
 When two plans differ only in their names or the names and default values of their parameters, the coordinator runs one node for both. We call this **plan reuse**.
 

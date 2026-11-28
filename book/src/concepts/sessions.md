@@ -20,9 +20,9 @@ A viewport gets a **snapshot** of all its rows when its store is ready, and afte
 
 ## Ticks reach a session at once
 
-A view server holds tick *t* until every node that a session shows has progress past *t*. Then it sends the session all the diffs of that tick as one update. So the viewports of one client always agree. For example, a table of orders and a total of the same orders always show the same tick.
+A view server has one time for all its stores. It applies tick *t* when every subscription with a ready snapshot has progress past *t*. Then it sends each client session all the changes of that tick as one update. So the viewports of one client always agree. For example, a table of orders and a total of the same orders always show the same tick.
 
-Only viewports whose snapshot is ready take part. A failed node leaves the group, and one session never waits for another.
+A subscription whose snapshot is not ready yet does not hold the time back, and neither does a failed node. The workers finish every node of a tick before they start the next tick, so the subscriptions of a view server pass each tick at about the same moment.
 
 ## The path of a change
 
