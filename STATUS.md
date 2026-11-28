@@ -6,11 +6,11 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 - A library first: library crates own no runtime, config files, signals, or connectors. One code path for one process and many, so a single process is a cluster of one.
 
-## Book
+## Docs
 
-- Cargo-style layout: Getting Started, Guide, How It Works, Reference, FAQ, Glossary. Build with `mdbook build book`, or `mdbook serve book` (needs `cargo install mdbook-mermaid`).
+- The book follows Cargo's layout: Getting Started, Guide, How It Works, Reference, FAQ, Glossary. Build it with `mdbook build book` (needs `cargo install mdbook-mermaid`).
 - The `diff-table-book` crate includes every page as a doc comment, so `cargo test` compiles and runs the 17 samples. Its dev-dependencies include the server and client crates.
-- The prose was checked against the Rust Book (ch13, ch10-03) for sentence structure and voice. The style notes live in private memory, not in the repo.
+- The root README is short and links to the book rather than repeat it. All prose follows the Rust Book's voice, and the style notes live in private memory, not in the repo.
 - mdbook-mermaid targets mdbook 0.5.0 and we run 0.5.4. It warns, but the build works. Subgraph edges leave empty space in two diagrams (cosmetic).
 
 ## Decisions Not Obvious From the Code
