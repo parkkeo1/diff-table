@@ -8,10 +8,10 @@ Keep STATUS.md under 80 lines. It holds the goals, the decisions that a reader c
 
 ## Docs
 
-The book in `book/` is the documentation of diff-table: its features, concepts, and design. Rustdoc is the API reference. Use the terms of the book with the meanings there, and define each new term in bold where it first appears. When a design changes, update the book in the same commit.
+The book in `book/` is the documentation of diff-table: its features, concepts, and design. Rustdoc is the API reference. Use the terms of the book with the meanings there. When a design changes, update the book in the same commit.
 
 - Build it with `mdbook build book`, or read it locally with `mdbook serve book`.
-- `cargo test` compiles every Rust sample in the book, through the crate `diff-table-book`. Use `text` code blocks for diagrams and other text that is not Rust.
+- `cargo test` compiles every Rust sample in the book, through the crate `diff-table-book`. Use `mermaid` code blocks for diagrams, and `text` code blocks for other text that is not Rust.
 - Keep the book general. Do not name a particular connector, such as Kafka, and do not copy the motivation text of the prototype.
 
 ## References
@@ -36,7 +36,7 @@ We use Rust for its speed and for the guarantees of ownership and borrowing. So 
 
 - **Rust:** Follow [`rust-skills`](.claude/skills/rust-skills/SKILL.md) when you write, review, or refactor Rust code. For public APIs (names, traits, docs, crate layout), follow the Rust API Guidelines in `refs/api-guidelines/src` (start at `checklist.md`). To choose between `Box`, `Rc`, `Arc`, cells, locks, and atomics, follow [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md).
 - **Writing:** Write plain, natural prose, like the Rust Book and the Rust API Guidelines. Use full sentences that a person would say, and use "we" and "you" where they read well. Do not write clipped fragments, glossary-style definitions, or strings of short claims.
-  - For docs, code comments, commit messages, and conversation, use the STE-flavored mode of [`asd-ste100`](.claude/skills/asd-ste100/SKILL.md). Apply its structural rules in full: active voice, simple tenses, no phrasal verbs, no semicolons, sentences of 25 words or fewer, one topic per paragraph, and lists for three or more steps. Treat its word-choice rules as advice only.
+  - For code comments, commit messages, and conversation, use the STE-flavored mode of [`asd-ste100`](.claude/skills/asd-ste100/SKILL.md). Apply its structural rules in full: active voice, simple tenses, no phrasal verbs, no semicolons, sentences of 25 words or fewer, one topic per paragraph, and lists for three or more steps. Treat its word-choice rules as advice only.
   - For log and error messages, use its strict mode.
 
 ## Checks
