@@ -27,9 +27,11 @@ diff-table is still under development. This book describes the design that the c
 
 ## How This Book Is Organized
 
-The first part, the overview, tells you what diff-table does: its features, how it models data, the shapes of data it handles well, and the scale we're designing for. Then the terms-and-concepts part introduces the words the rest of the book and the API use, such as *node*, *view*, *tick*, and *viewport*. The design part goes under the hood. It covers how the roles talk to each other, what the client protocol looks like, and how the demo application fits the pieces together. Finally, the scope part lists the known limits of the first version and the non-goals.
+The chapters build on each other, so the book reads best from front to back. If you're only trying to decide whether diff-table fits your problem, though, the overview may be all you need. It covers the features, how diff-table models data, which kinds of data it handles well, and how big we expect tables to get.
 
-For the details of each type and function, see the rustdoc of each crate. That's the API reference, and this book doesn't repeat it.
+Once you start building something, read the concepts chapters next. They introduce words like *node*, *view*, *tick*, and *viewport*, and the API uses the same words, so the rustdoc will make more sense after them. The design chapters show how things work underneath. You can skip them at first and come back when you need to know why something behaves the way it does. And if you'd rather see diff-table run before you read about it, jump ahead to [The Demo](./demo.md).
+
+This book doesn't list every type and function. For those, run `cargo doc --open` in the repository.
 
 [timely dataflow]: https://github.com/TimelyDataflow/timely-dataflow
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow
