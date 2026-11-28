@@ -13,7 +13,7 @@ diff-table updates each view from the changes to its inputs rather than recomput
 
 ## Status
 
-diff-table is in active development, so expect breaking changes between minor versions before 1.0. I'm still learning Rust, so it's built with a lot of AI help. I expect to rewrite parts and make improvements by hand more and more as I go.
+diff-table is in active development, so expect breaking changes between minor versions before 1.0. I'm still learning Rust, so it's built with a lot of AI help to start. I expect to rewrite parts and make improvements by hand more and more as I go.
 
 ## Getting Started
 
