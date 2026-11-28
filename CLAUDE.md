@@ -1,43 +1,35 @@
 # Agent Instructions
 
-diff-table is a library for building, orchestrating, and running live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
+diff-table is a Rust library for live, ticking tables: incremental views built on timely and differential dataflow.
 
 Read [`STATUS.md`](STATUS.md) for the open questions, the measured costs, and the next steps. Publish a new version to crates.io only when the user approves it.
 
-Keep STATUS.md at 40 lines or fewer. It holds where things stand, the open questions, the measured costs, and the next steps. Put goals, decisions, and limits in the book or the code docs, but keep measurements out of the book. Write each entry as one or two sentences. Describe the current state, not past work, and do not record a decision that is clear from the code. When a next step is done, remove it. Put the design in the book, not in STATUS.md.
+Keep STATUS.md at 40 lines or fewer. It holds the open questions, the measured costs, and the next steps. Describe the current state, not past work, and remove a next step once it's done. Put goals, decisions, limits, and the design in the book or the code docs, but keep measurements out of the book.
 
 ## Docs
 
-The book in `book/` is the documentation of diff-table: its features, concepts, and design. Rustdoc is the API reference. Use the terms of the book with the meanings there. When a design changes, update the book in the same commit.
+The book in `book/` documents diff-table's features, concepts, and design, and rustdoc is the API reference. Use the book's terms with the meanings they have there. When a design changes, update the book in the same commit.
 
-- Build it with `mdbook build book`, or read it locally with `mdbook serve book`.
-- `cargo test` compiles every Rust sample in the book, through the crate `diff-table-book`. Use `mermaid` code blocks for diagrams, and `text` code blocks for other text that is not Rust.
-- Keep the book general. Do not name a particular connector, such as Kafka, and do not copy the motivation text of the prototype.
+- Build the book with `mdbook build book`, or read it locally with `mdbook serve book`.
+- `cargo test` compiles every Rust sample in the book through the `diff-table-book` crate. Use `mermaid` code blocks for diagrams and `text` code blocks for other text that isn't Rust.
+- Keep the book general. Don't name a particular connector, such as Kafka.
 
-## References
+## Design Principles
 
-A local copy of the Rust API Guidelines is in `refs/` as a git submodule. Read it before you go to the network. Do not edit it.
+We use Rust for its speed and for the guarantees of ownership and borrowing, so we write code that works with the borrow checker, not around it.
 
-Jane Street's [Incremental](https://github.com/janestreet/incremental) library is a reference for ideas, but not a submodule. We do not copy its design or its API.
+- Give each piece of data one clear owner. Lend it with `&T` and `&mut T`, and return borrows such as `&[u8]` when the caller doesn't need to own the result.
+- Let the caller own buffers. A writer keeps one buffer and reuses it, and a reader works on slices without copying.
+- Code that runs once for each row must not allocate, clone an `Arc`, take a lock, or make a `dyn` call. Do that work once per batch, or keep the state local to each worker thread.
+- Use a smart pointer, a cell, or a lock only when plain ownership can't express the design, and say why in a comment if the reason isn't obvious.
+- Measure before you optimize, and record the result in STATUS.md.
+- Prefer the simple design. Build what the current requirements need, and keep the parts consistent. Don't add state, options, or guarantees for cases that may never happen. When a design needs extra machinery for one promise, ask whether the promise is worth it.
+- Fix the root cause of a problem, whether it's a bug, a limit, or slowness. Find out why it happens first. Don't add a workaround, special case, timer, retry, or tuned constant just to improve one measurement or hide one behavior. If the real fix is out of scope, record the limit in the book's Limits page.
+- For public APIs (names, traits, docs, and features), follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
 
-## Design principles
+## Writing
 
-We use Rust for its speed and for the guarantees of ownership and borrowing. So we write the code to work with the borrow checker, not around it. These principles apply two skills: [`rust-skills`](.claude/skills/rust-skills/SKILL.md) for Rust in general, and [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md) for heap data, shared data, and the cost of each pointer type. Read both before you design a crate, and check the code against both before each commit.
-
-- Give each piece of data one clear owner. Lend it with `&T` and `&mut T`, and return borrows such as `&[u8]` when the caller does not need to own the result. See [`own-borrow-over-clone`](.claude/skills/rust-skills/rules/own-borrow-over-clone.md), [`own-slice-over-vec`](.claude/skills/rust-skills/rules/own-slice-over-vec.md), and [`own-lifetime-elision`](.claude/skills/rust-skills/rules/own-lifetime-elision.md).
-- Let the caller own buffers. A writer keeps one buffer and reuses it, and a reader works on slices with no copy. See [`mem-reuse-collections`](.claude/skills/rust-skills/rules/mem-reuse-collections.md), [`mem-with-capacity`](.claude/skills/rust-skills/rules/mem-with-capacity.md), and [`mem-zero-copy`](.claude/skills/rust-skills/rules/mem-zero-copy.md).
-- Code that runs once for each row must not allocate, clone an `Arc`, take a lock, or make a `dyn` call. Do that work once for each batch, or keep state local to each worker thread. See "What each type costs" in [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md), and [`trait-dyn-vs-generic`](.claude/skills/rust-skills/rules/trait-dyn-vs-generic.md).
-- Use a smart pointer, a cell, or a lock only when plain ownership cannot express the design. Pick the type with the table in [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md), and say why in a comment if the reason is not clear. See also [`own-arc-shared`](.claude/skills/rust-skills/rules/own-arc-shared.md), [`own-rwlock-readers`](.claude/skills/rust-skills/rules/own-rwlock-readers.md), and [`conc-scoped-threads`](.claude/skills/rust-skills/rules/conc-scoped-threads.md).
-- Measure before you optimize, and record the result in STATUS.md. See [`perf-profile-first`](.claude/skills/rust-skills/rules/perf-profile-first.md), [`anti-premature-optimize`](.claude/skills/rust-skills/rules/anti-premature-optimize.md), and [`test-criterion-bench`](.claude/skills/rust-skills/rules/test-criterion-bench.md).
-- Prefer the simple design. Build what the current requirements need, and keep the behavior of the parts consistent. Do not add state, options, or guarantees for cases that may never happen (YAGNI). When a design needs extra machinery for one promise, ask whether the promise is worth it.
-- Fix the root cause of a problem, such as a bug, a limit, or slowness. Find why it happens first. Do not add a workaround, a special case, a timer, a retry, or a tuned constant only to improve one measure or hide one behavior. If the real fix is out of scope, record the limit in STATUS.md.
-
-## Skills
-
-- **Rust:** Follow [`rust-skills`](.claude/skills/rust-skills/SKILL.md) when you write, review, or refactor Rust code. For public APIs (names, traits, docs, crate layout), follow the Rust API Guidelines in `refs/api-guidelines/src` (start at `checklist.md`). To choose between `Box`, `Rc`, `Arc`, cells, locks, and atomics, follow [`rust-smart-pointers`](.claude/skills/rust-smart-pointers/SKILL.md).
-- **Writing:** Write plain, natural prose, like the Rust Book and the Rust API Guidelines. Use full sentences that a person would say, and use "we" and "you" where they read well. Do not write clipped fragments, glossary-style definitions, or strings of short claims.
-  - For code comments, commit messages, and conversation, use the STE-flavored mode of [`asd-ste100`](.claude/skills/asd-ste100/SKILL.md). Apply its structural rules in full: active voice, simple tenses, no phrasal verbs, no semicolons, sentences of 25 words or fewer, one topic per paragraph, and lists for three or more steps. Treat its word-choice rules as advice only.
-  - For log and error messages, use its strict mode.
+Write docs, code comments, commit messages, and PR descriptions in plain, natural prose, like the Rust Book and the Rust API Guidelines. Use full sentences that a person would say, and use "we" and "you" where they read well. Don't write clipped fragments, glossary-style definitions, or strings of short claims. Log and error messages are short and lowercase, with no trailing period.
 
 ## Checks
 
@@ -48,3 +40,5 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+CI also builds the crate with each feature on its own, builds the docs with warnings as errors, checks that the generated protocol code is current, and builds on the MSRV.

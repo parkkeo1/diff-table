@@ -4,3 +4,10 @@
 .claude/settings.local.json
 .DS_Store
 /book/build/
+
+# Private to each developer: personal agent skills, reference checkouts, and local agent
+# instructions. AGENTS.md (and CLAUDE.md) hold the shared project conventions.
+/.claude/skills/
+/.agents/
+/refs/
+CLAUDE.local.md

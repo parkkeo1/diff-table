@@ -1,4 +1,0 @@
-[submodule "refs/api-guidelines"]
-	path = refs/api-guidelines
-	url = https://github.com/rust-lang/api-guidelines
-	shallow = true
