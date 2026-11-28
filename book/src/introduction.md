@@ -17,14 +17,13 @@ This book is for developers who build applications with diff-table. We assume yo
 
 ## Inspiration
 
-diff-table draws on several projects and writings about incremental computation:
+diff-table draws on:
 
-- [timely dataflow] and [differential dataflow], which diff-table is built on.
-- [DBSP], an incremental view engine in Rust from the Feldera project, built separately from timely and differential dataflow.
-- [Incremental], Jane Street's library for incremental computation in OCaml.
-- Jamie Brandon's [An opinionated map of incremental and streaming systems][map], along with other posts on the same topic.
-
-diff-table runs on timely and differential dataflow directly. The others are references and sources of ideas, and diff-table doesn't copy their designs or APIs.
+- [timely dataflow] and [differential dataflow], which it's built on.
+- [DBSP], a Rust incremental view engine from Feldera.
+- [Incremental], Jane Street's OCaml library for incremental computation.
+- Jamie Brandon's [map of incremental and streaming systems][map].
+- Frank McSherry's [vectorized, interpreted differential dataflow][vectorized].
 
 ## Status
 
@@ -48,3 +47,4 @@ For every type and function, run `cargo doc --open` in the repository.
 [Incremental]: https://github.com/janestreet/incremental
 [DBSP]: https://github.com/feldera/feldera/tree/main/crates/dbsp
 [map]: https://www.scattered-thoughts.net/writing/an-opinionated-map-of-incremental-and-streaming-systems/
+[vectorized]: https://github.com/frankmcsherry/blog/blob/master/posts/2026-11-12.md
