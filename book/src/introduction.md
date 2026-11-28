@@ -1,12 +1,12 @@
 # Introduction
 
-diff-table is a Rust library for live, ticking tables. You define views over your data, and diff-table keeps each view up to date as the data changes. A client that watches a view gets all of its rows once, and from then on it gets only the rows that change.
+diff-table is a Rust library for live, ticking tables. You define views over fast-changing data, with filters, joins, aggregations, and sorts, and diff-table keeps them up to date as the data changes. When a client starts watching a view, it gets all the rows once, then only the rows that changed.
 
-It's meant for dashboards and user interfaces over data that changes quickly, where many people watch the same views at once. Recomputing each view from scratch on every change, such as by polling an OLAP database with the same queries over and over, wastes work and gets slower as the data grows. Instead, diff-table updates each view by exactly what changed, and every client that watches the same view shares that work.
+The usual way to keep a view current is to compute it again, for example by polling an OLAP database with the same queries over and over. That repeats work, and it gets slower as the data grows. diff-table updates each view from the changes to its inputs instead, and clients watching the same view share one copy of it. It's meant for live dashboards and UIs, where many users watch the same data, or views derived from it.
 
-Live views over trading data are a good example. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made. The [demo](./start/demo.md) is a small version of this.
+Trading is a good example. Market data can change thousands or even millions of times a second, and traders need to join, transform, and aggregate it from many sources into real-time views, often on top of views that someone else already made. The [demo](./start/demo.md) is a small version of this.
 
-diff-table is built on [timely dataflow] and [differential dataflow], which do the hard incremental work: when an input changes, differential dataflow computes only the change to each output rather than the whole output again. diff-table adds the pieces an application needs around that core:
+Under the hood, diff-table runs on [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental part: when an input changes, it works out how each output changes, without computing the whole output again. diff-table adds what you need to build an application on top:
 
 - Tables with typed columns, stored in a compact row format.
 - Views that you build from plans in the style of [Polars], and that you can add and remove while the system runs.
