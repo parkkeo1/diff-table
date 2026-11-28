@@ -9,7 +9,7 @@ This chapter lists what the first version of diff-table does not do, and what we
 
 ## Performance
 
-- **A slow view slows the other views on the same workers.** A tick waits for every view. Fault containment and cost measures help you find and remove a slow view, and you can put heavy views in a cluster of their own. We plan real isolation for a later version.
+- **A slow view slows the other views on the same workers.** A tick waits for every view. The cost measures of each view help you find a slow view and remove it. You can also put heavy views in a cluster of their own. We plan real isolation for a later version.
 - **New strings wait for the coordinator.** A worker group asks the coordinator for each string that it has not seen. This happens mostly while a table loads. Later, the dictionary authority can move to a process of its own, which scales on its own.
 
 ## Features
@@ -24,5 +24,5 @@ This chapter lists what the first version of diff-table does not do, and what we
 
 - **No authentication.** The client API accepts every client. An application can add its own checks as middleware of axum and tower.
 - **Session IDs are not secrets.** A view server numbers its sessions in order, and a unary call names its session by that number. So a client can send requests for the session of another client.
-- **No TLS in the Rust client.** The client connects over plain HTTP. A proxy in front of the view server can add TLS for other clients.
+- **No TLS by default in the Rust client.** `connect` uses plain HTTP. To use TLS, give `connect_with` an HTTP client that has TLS, or put a proxy in front of the view server.
 - **No encryption between processes.** The links between the processes of a cluster, and the timely connections between worker groups, use plain TCP. Run a cluster on a private network.

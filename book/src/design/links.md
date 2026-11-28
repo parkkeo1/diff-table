@@ -1,6 +1,6 @@
 # Links between the roles
 
-This chapter explains how the roles of a cluster talk to each other. It covers the three links and their messages. It also covers the path of rows from workers to view servers, and the bytes between processes.
+The roles of a cluster talk to each other on links. This chapter covers the three links and their messages, the path of rows from workers to view servers, and the bytes between processes.
 
 ## One interface for one process and for many
 
@@ -10,9 +10,9 @@ In one process, a link is a pair of flume channels, and no code encodes the mess
 
 Between processes, a **transport** connects the channels of each end to a TCP connection. The transport encodes each message into a frame, sends it, and decodes it into the same message at the other end. So the code of the roles is the same in one process and in many. Only the transport changes.
 
-Each role runs on a thread that waits on all its links at once, gives each message to the role, and sends what the role answers. The thread reads its links itself. So a role that reads slowly fills its bounded links, such as its row links, and the other end holds back.
+Each role runs on a thread that waits on all its links at once. The thread gives each message to the role, and it sends the messages that the role answers. The thread reads its links itself. So a role that reads slowly fills its bounded links, such as its row links, and the other end waits.
 
-A view server opens its links through a **connector**. The connector opens a control link to the coordinator, and a row link to the address of each worker group. In one process, the connector makes channels and gives the worker group its end. Between processes, it opens TCP connections. `LocalCluster` runs a coordinator, one worker group, and one view server in one process in this way.
+A view server opens a control link to the coordinator, and a row link to the address of each worker group. In one process, it makes channels, and it gives the worker group its end. Between processes, it opens TCP connections. `LocalCluster` runs a coordinator, one worker group, and one view server in one process in this way.
 
 ## The three links
 
@@ -34,7 +34,7 @@ In the session, the view server sends these requests:
 
 - **List** the catalog: the base nodes and the published nodes.
 - **Define** a node from a plan, or find the node that has an equal plan key.
-- **Release** a node that the view server does not use any more.
+- **Release** a node that the view server no longer uses.
 - **Subscribe** to the rows of a node, or **unsubscribe**.
 - **Bind** a set of parameter values to a node, or remove a binding.
 
@@ -85,19 +85,19 @@ A worker must never wait for a view server, because one slow view server would t
 
 When the view server reads slowly, changes wait in the outbox, and the outbox merges them:
 
-- It adds together the diffs of the same key and row. A change whose diffs add up to zero goes away.
-- It keeps only the latest progress of each node.
+- It adds together the diffs of the same key, row, and time. It drops a change whose diffs add to zero.
+- It keeps only the latest progress of each export.
 - It keeps the strings, and it sends them before the rows.
 
 So the outbox holds about one entry for each row of the subscribed nodes, not one entry for each change. If it grows past its limit, the worker group closes the row link. The view server then starts its compute session again, and its clients get new snapshots.
 
-### The row sender
+## The row sender
 
 Each worker group has one **row sender**, which owns the outboxes of its row links. A worker sends its batches to the row sender on a channel with no limit, so it never waits. Each worker sends its rows before its progress on that channel. So when every worker of the group passes a time, the rows of every worker are already in the outbox, and the row sender can add the progress of the group. The row sender also adds the strings of new dictionary IDs before the rows that use them.
 
 A writer thread for each row link takes the messages from its outbox and sends them on the link. The link has a limit, so a send waits while the view server reads slowly, and the messages wait in the outbox. Each thread waits only for its own events, such as a new message, room on the link, or the end of the session. Nothing checks on a timer.
 
-### Bindings in exports
+## Bindings in exports
 
 A cluster binding ID has the compute session in its high 32 bits, and the view server's own ID for the binding in its low 32 bits. The key of each row of a bound node starts with its binding ID. So the rows of one session are next to each other in key order, and an export with the scope `Bindings` finds them with one seek. It changes no key. The view server takes the low 32 bits to find its own binding.
 
@@ -117,7 +117,9 @@ Every process of a cluster runs the same build. So the transport does not need a
 
 **The handshake.** The first frame in each direction names the protocol, its version, the build of the process, and the kind of link. A process listens for several kinds of link on one address, so the kind tells it which role gets the connection. If the protocols or the builds do not match, both ends close the connection with an error that names the two builds.
 
-**Threads.** Each end of a TCP link has two threads. A reader thread decodes the frames and sends each message on a channel. A writer thread takes the messages from a channel and encodes them. When several messages wait, the writer puts them into one write of up to 1 MiB. When either end closes, the transport shuts the connection down, and the receiver at the other end closes.
+**Threads.** Each end of a TCP link has two threads. A reader thread decodes the frames and sends each message on a channel. A writer thread takes the messages from a channel and encodes them. When several messages wait, the writer puts them into one write of up to 1 MiB. When either end closes, the transport closes the connection, and the receiver at the other end closes.
+
+**Lost peers.** A process can stop with no close, for example when its machine loses power. So every connection between processes uses TCP keepalive, and an end finds a lost peer in about 25 seconds. A connect that gets no answer fails after 10 seconds.
 
 **Messages.** postcard encodes every message except rows. postcard is compact, it is fast, and it uses serde, so the message types need only `Serialize` and `Deserialize`.
 
@@ -126,7 +128,7 @@ Every process of a cluster runs the same build. So the transport does not need a
 1. The number of changes.
 2. The time of each change, as 8-byte integers.
 3. The diff of each change, as 8-byte integers.
-4. Two offsets for each change, as 4-byte integers. They give the start of its key and the start of its row in the data.
+4. The offsets into the data, as 4-byte integers. They give the start of each key and of each row, and the end of the data, so a batch of *n* changes has 2*n* + 1 offsets.
 5. The data: all the keys and rows, one after another.
 
 Keys and rows are already bytes in the [row format](../overview/data-model.md), so a worker encodes a batch with copies only. The receiver keeps the frame as one buffer, and it reads each key and row as a slice of that buffer. So it allocates nothing for each row. The fixed widths of the times, diffs, and offsets let a reader find change *i* without a walk over the changes before it.
@@ -144,4 +146,4 @@ Each worker group listens on its **timely address** for as long as it runs, and 
 
 Every worker group has the same number of workers. So the workers of group *i* are the timely workers from *i* × *w* to (*i* + 1) × *w* − 1, where *w* is the number of workers in each group.
 
-If a worker group stops or loses its network, timely in the other groups cannot go on. Their workers stop with an error, and each group tells the coordinator that its workers stopped. The coordinator ends the generation, and it starts the next one when every group is a member again.
+If a worker group stops or loses its network, timely in the other groups cannot continue. Their workers stop with an error, and each group tells the coordinator that its workers stopped. The coordinator ends the generation, and it starts the next one when every group is a member again.

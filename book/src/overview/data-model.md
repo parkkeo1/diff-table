@@ -8,7 +8,7 @@ A **table** is a set of rows with the same columns. Each row has a **key**, and 
 
 ## Changes
 
-Tables change through diffs. A **diff** adds one row to a table, or removes one row, at a given time. To update the row of a key, diff-table removes the old row and adds the new row in the same tick. So every change is a list of additions and removals, and a client can apply them in any order within a tick.
+Tables change through diffs. A **diff** adds one row to a table, or removes one row, at a given time. To update the row of a key, diff-table removes the old row and adds the new row in the same tick. So every change is a list of additions and removals. The diffs of one tick add together, so their order inside the tick does not matter. [Changes and time](../concepts/changes-and-time.md) explains diffs in more detail.
 
 ## Column types
 
@@ -39,10 +39,12 @@ A string column with many distinct values, such as a record ID or a note, stores
 
 ## The row format
 
-diff-table stores keys and rows as bytes in its own **row format**. A float takes 8 bytes. An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space. A dictionary string takes its ID, and other strings take a length and their bytes. A list or a map takes a count, a bitmap of its nulls, and its elements, and lists and maps can hold other lists and maps. A row does not store an offset for each column. A row of more than 32 columns stores the offset of each block of 32 columns. So a reader finds any column after at most 31 values.
+diff-table stores keys and rows as bytes in its own **row format**. A float takes 8 bytes. An integer, a date, a time, or the index of an enum symbol takes a variable-length integer, so small values take less space. A dictionary string takes its ID, and other strings take a length and their bytes. A list or a map takes a count, a bitmap of its nulls, and its elements, and lists and maps can hold other lists and maps.
+
+Each row starts with a bitmap that has one bit for each column, so a null costs one bit and no value. A row does not store an offset for each column. A row of more than 32 columns stores the offset of each block of 32 columns. So a reader finds any column after at most 31 values.
 
 ## Partitions and workers
 
 Each worker of a cluster holds a share of each table, by key. A source divides its records into **partitions**, and each worker reads its share of the partitions. All the records of one key reach the same worker, in order.
 
-Shards are invisible to users. A view reads and combines all the shards of a table. So a total over all categories, or a top 10 across categories, works as you expect.
+Users do not see these shares. A view reads and combines all the shares of a table. So a total over all categories, or a top 10 across categories, works as you expect.

@@ -1,6 +1,6 @@
 # Features
 
-This chapter lists what diff-table does. Later chapters explain each feature in more detail.
+Here is what diff-table does. Later chapters explain each feature in more detail.
 
 ## Live views
 

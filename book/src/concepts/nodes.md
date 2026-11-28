@@ -1,6 +1,6 @@
 # Nodes and the graph
 
-This chapter explains the tables that a cluster keeps up to date, how they read each other, and how users find them.
+A cluster keeps a graph of tables up to date. This chapter explains how the tables read each other, and how users find them.
 
 ## Nodes
 
@@ -31,7 +31,7 @@ The nodes and the links between them form the **graph**, which has no cycles. We
 
 A source node reads its data through a **source kind**. The source kind defines where the data comes from and how to read it. It builds one **source part** on each worker, and each part reads its share of the source's partitions.
 
-The **feed** is a source kind that diff-table includes. Your code pushes rows into a feed, so you can bring data from any system without a new source kind. A feed has a limit. When it is full, a push waits until the workers take in more rows. This slows your upstream source, and memory does not grow.
+The **feed** is a source kind that diff-table includes. Your code pushes rows into a feed, so you can bring data from any system without a new source kind. A feed has a limit. When it is full, a push waits until the workers read more rows. So your upstream source slows, and memory does not grow.
 
 Every source kind keeps the same **source contract**:
 

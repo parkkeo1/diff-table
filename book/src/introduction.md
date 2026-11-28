@@ -27,6 +27,7 @@ diff-table is under development. This book describes the design that the crates 
 
 - The **Overview** chapters describe what diff-table does. They cover its features, its data model, the shapes of data that it handles, and the scale that we design it for.
 - **Terms and concepts** defines the words that the rest of the book and the API use, such as node, view, tick, and viewport.
+- **Design** explains the links between the roles, the client protocol, and the demo application.
 - **Scope** lists the known limits of the first version and the non-goals.
 
 The API reference is the rustdoc of each crate.

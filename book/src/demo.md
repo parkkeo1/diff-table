@@ -4,7 +4,7 @@ The crate `diff-table-demo` in `apps/demo` shows how an application puts diff-ta
 
 ## The market
 
-The market is two source kinds, `orders` and `greeks`. About 2,000 new orders arrive each second, on the contracts of ten well-known underlyings. Each order goes from `open` to `partial` and `filled`, or to `cancelled`, and it goes away two minutes after its last change. The `greeks` table has the quote and the greeks of each contract in a fixed grid, and the market prices the grid again each second.
+The market is two source kinds, `orders` and `greeks`. About 2,000 new orders arrive each second, on the contracts of ten well-known underlyings. Each order goes from `open` to `partial` and `filled`, or to `cancelled`. The market deletes an order two minutes after its last change. The `greeks` table has the quote and the greeks of each contract in a fixed grid, and the market prices the grid again each second.
 
 Each worker makes its own part of both tables, with no messages between workers. The key of each order names its worker, and each contract belongs to the worker of the hash of its name. The price of each underlying is a function of the time, so every worker uses the same prices. So the market keeps the source contract in one process or in many, and a new generation makes its rows again from the clock.
 
@@ -20,7 +20,7 @@ Press `q` to quit. With `--headless`, the demo serves clients and prints its log
 
 ## Many processes
 
-The binary `diff-table` runs one role in each process. This example runs a cluster of two worker groups on one machine. Start each command in a terminal of its own:
+The binary `diff-table` runs one role in each process. Build it with `cargo build --release -p diff-table-demo`, and find it in `target/release`. This example runs a cluster of two worker groups on one machine. Start each command in a terminal of its own:
 
 ```sh
 diff-table coordinator --groups 2
@@ -30,7 +30,7 @@ diff-table view-server --listen 127.0.0.1:8080
 diff-table dashboard --url http://127.0.0.1:8080
 ```
 
-On many machines, bind each listener to an interface that the other machines can reach. Give the address where they reach it with `--row-address`, `--timely-address`, or `--url`.
+Each command has `--help`, which lists its flags and their defaults. On many machines, bind each listener to an interface that the other machines can reach. If the other machines reach it at another address, give that address with `--row-address`, `--timely-address`, or `--url`.
 
 ## The views
 

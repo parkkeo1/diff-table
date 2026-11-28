@@ -1,6 +1,6 @@
 # The client protocol
 
-This chapter explains how clients talk to a view server. The protocol is [ConnectRPC], so it works over HTTP/1.1 and HTTP/2, and in web browsers.
+Clients talk to a view server with [ConnectRPC], so the protocol works over HTTP/1.1 and HTTP/2, and in web browsers. This chapter describes the calls and the events of a client session.
 
 ## The crates
 
@@ -22,7 +22,7 @@ The IR stays the form that the rest of diff-table uses. Protobuf lets every fiel
 
 A client opens a session with the call `Session`. The view server answers with a stream of events, and the session lasts as long as the stream.
 
-The first event, `Opened`, gives the ID of the session and the address of the view server. The client sends its requests to that address with the unary calls `List`, `Define`, `Release`, `Open`, `Set`, and `Close`. Each request names the session. So a load balancer can spread new sessions over many view servers, and it needs no sticky routing.
+The first event, `Opened`, gives the ID of the session and the address of the view server. A `Status` event tells the client whether the view server has a live compute session. While it does not, the viewports keep their rows, and they get new snapshots when the compute session opens again. The client sends its requests to that address with the unary calls `List`, `Define`, `Release`, `Open`, `Set`, and `Close`. Each request names the session. So a load balancer can spread new sessions over many view servers, and it needs no sticky routing.
 
 A unary call returns as soon as the view server has the request. The answer comes later on the stream, in the order of the other events. For example, a client that defines a node and then opens a viewport on it gets `Defined` before the first rows of the viewport. `List` and `Define` carry a request number that the client picks, and the answer carries the same number.
 
@@ -32,7 +32,7 @@ The rows of an update come as `Change` events, one or more for each viewport, an
 
 Rows travel as [Arrow] IPC streams in `bytes` fields. The first column, `__key`, holds the key of each row. Removed rows travel as an IPC stream with only the key column. The view server encodes the rows of a change once, and every viewport that shows the change gets the same bytes.
 
-A message of gRPC or Connect is at most 4 MiB in most clients, and a snapshot can be much larger. So the view server splits the rows of a change into **parts** of at most 3 MiB each. It measures each encoded part, and it splits a part in half until it fits. The first part of a snapshot tells the client to remove its old rows first.
+A message of gRPC or Connect is at most 4 MiB in most clients, and a snapshot can be much larger. So the view server splits the rows of a change into **parts** of at most 3 MiB each. It encodes the first few thousand rows to estimate the size of a row. Then it measures each encoded part, and it splits a part in half until it fits. The first part of a snapshot tells the client to remove its old rows first.
 
 ## Slow clients and errors
 

@@ -22,6 +22,6 @@ A tick waits for every view on the workers. A view that takes a long time makes 
 
 ## Progress
 
-**Progress** to time *t* is a promise from a sender: it sent every diff with a time before *t*. Timely dataflow tracks progress for every operator. Differential dataflow calls the set of times that can still change a **frontier**.
+**Progress** to time *t* is a promise from a sender: it sent every diff with a time before *t*. Timely dataflow tracks progress for every operator, and it calls the set of times that can still change a **frontier**.
 
-diff-table carries progress to the edge. A worker group sends progress with the rows it sends to a view server. A view server applies tick *t* only when progress from every worker group passes *t*. So a reader never sees half of a tick.
+diff-table carries progress to the edge. For each subscription, a worker group sends progress after the rows that it sends to a view server. A view server applies tick *t* only when progress from every worker group passes *t*. So a reader never sees half of a tick.

@@ -12,7 +12,7 @@ The jobs of a deployment are **roles**. Each role is a part of the library, so o
 | **Worker group** | Runs timely workers, with their source parts and nodes | One or more for each cluster |
 | **View server** | Serves clients: their sessions, viewports, and rows | Any number |
 
-The coordinator does control work, and it never handles rows. It checks plans, sends the same commands to every worker in the same order, and tracks which sessions hold which nodes. It is also the **dictionary authority**. It gives the ID of each new string, and worker groups ask it for the strings and IDs that they have not seen.
+The coordinator does control work, and it never handles rows. It checks plans, sends commands to the workers, and tracks which sessions hold which nodes. Every worker applies the same commands in the same order, as [Links between the roles](../design/links.md) describes. It is also the **dictionary authority**. It gives the ID of each new string, and worker groups ask it for the strings and IDs that they have not seen.
 
 Rows go from worker groups straight to view servers. Each pair of a view server and a worker group has one connection, and all their subscriptions share it.
 
@@ -23,6 +23,8 @@ A **cluster** is one coordinator, its worker groups, and the view servers that c
 A single process that runs all three roles is a cluster of one. It uses the same code as a cluster of many processes. Only the links between the roles change: they are channels in one process, and TCP connections between processes.
 
 `LocalCluster` runs a cluster of one. The module `diff_table::net` has a type for each role on TCP: `CoordinatorServer`, `WorkerGroup`, and `ViewServer`. An application can run each one in a process of its own, or several in one process. Your application binds each listener, so it picks the interfaces and the ports. It also gives each role the address where the other processes reach it.
+
+Your application also owns its signals. To stop a worker group from a signal handler while another thread waits for it, use the handle from `WorkerGroup::stopper`.
 
 ```text
             coordinator

@@ -1,6 +1,6 @@
 # Sessions and viewports
 
-This chapter explains how rows travel from a node to a client's screen.
+Rows travel from a node to a client's screen through two kinds of session. This chapter explains both, and the path of one change.
 
 ## Sessions between a view server and the coordinator
 
@@ -8,7 +8,7 @@ A view server talks to the coordinator in a **compute session**. In it, the view
 
 A **subscription** delivers the rows of a node to a view server: first every current row, and then the diffs of each tick. For each subscription, every worker runs an **export**: a small dataflow that imports the node's arrangement and sends its rows. If the node has parameters, the export sends only the rows of that view server's bindings.
 
-Exports send their rows to the view server through their worker group's connection to it. Each connection has an **outbox**. When the view server reads slowly, rows wait in the outbox, and the outbox merges them. It adds together the diffs of the same row, and it keeps only the latest progress. The outbox never makes a worker wait. If the outbox grows past its limit, the worker group ends the connection, and the view server starts again with new snapshots.
+Exports send their rows to the view server through their worker group's connection to it. Each connection has an **outbox**. When the view server reads slowly, rows wait in the outbox, and the outbox merges them. It adds together the diffs of the same row, and it keeps only the latest progress. The outbox never makes a worker wait. If the outbox grows past its limit, the worker group ends the connection, and the view server starts again with new snapshots. `LocalConfig::outbox` and the configuration of `WorkerGroup` set the limit.
 
 ## Client sessions and viewports
 
