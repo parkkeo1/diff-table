@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/data", "crates/diff-table", "crates/plan"]
+members = ["book", "crates/data", "crates/diff-table", "crates/link", "crates/plan"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -15,10 +15,13 @@ categories = ["database-implementations", "concurrency"]
 # Workspace crates.
 diff-table = { path = "crates/diff-table" }
 diff-table-data = { path = "crates/data" }
+diff-table-link = { path = "crates/link" }
 diff-table-plan = { path = "crates/plan" }
-postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 
 # Third-party crates: every version is set here once.
+bytes = "1.12"
+flume = { version = "0.12", default-features = false, features = ["async"] }
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 rustc-hash = "2.1"
 serde = { version = "1", features = ["derive", "rc"] }

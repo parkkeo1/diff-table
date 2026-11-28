@@ -13,6 +13,7 @@ readme = "../../README.md"
 
 [dependencies]
 diff-table-data = { workspace = true }
+diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }
 
 [lints]

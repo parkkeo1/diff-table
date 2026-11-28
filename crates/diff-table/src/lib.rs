@@ -6,7 +6,9 @@
 //! | Module | Crate | Contents |
 //! |---|---|---|
 //! | [`data`] | `diff-table-data` | Column types, the row format, and dictionaries |
+//! | [`link`] | `diff-table-link` | Links between the roles: messages, flat batches, frames, and the outbox |
 //! | [`plan`] | `diff-table-plan` | Plans of views: tables, expressions, parameters, and the type checker |
 
 pub use diff_table_data as data;
+pub use diff_table_link as link;
 pub use diff_table_plan as plan;
