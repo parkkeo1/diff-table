@@ -20,7 +20,7 @@ Exports send rows over their worker group's connection to the view server, throu
 
 ## Stores
 
-On the client side, each viewport shows one node with the parameter values the client chose. Viewports with the same values share a binding, and for each binding the view server keeps the current rows in a _store_. When a viewport opens, it gets a snapshot from its store, then a diff for each tick,
+On the client side, each viewport shows one node with the parameter values the client chose. Viewports with the same values share a binding, and for each binding the view server keeps the current rows in a _store_. When a viewport opens, it gets a snapshot from its store, then a diff for each tick.
 
 A viewport whose values another viewport already uses doesn't ask the workers for anything.
 

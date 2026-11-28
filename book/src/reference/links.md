@@ -85,7 +85,7 @@ sequenceDiagram
     C-->>V: session, generation, row addresses
     V->>G: open a row link to each group
     V->>C: subscribe to a node
-    C->>G: command to the group of worker 0: build an export
+    C->>G: build an export
     G->>V: current rows, then progress
     loop each tick
         G->>V: changes, then progress

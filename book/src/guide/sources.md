@@ -26,8 +26,8 @@ base.add_source(Arc::new(source))?;
 
 let mut row = RowWriter::new(1);
 row.float(2.5);
-feed.push(b"o1", Some(row.finish())); // add or replace the row for "o1"
-feed.push(b"o2", None); // delete "o2"
+feed.push(b"o1", Some(row.finish())); // adds or replaces the row for "o1"
+feed.push(b"o2", None); // deletes "o2"
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -77,14 +77,14 @@ The `diff_table::compute::source` module docs have the details and an example.
 
 Plans can't express everything. When we need an operator they don't have, or logic that should ship with the application, we can write a _built-in dataflow_ in Rust with the operators of timely and differential dataflow. It runs as a node, and plans read it like any other.
 
-Here's one that keeps the orders whose first column is at least 10:
+Here's one that keeps the orders whose size, in column 0, is at least 10:
 
 ```rust
 use diff_table::compute::base::{BuildContext, BuiltinDataflow, BuiltinInput};
-use diff_table::differential_dataflow::operators::arrange::Arranged;
-use diff_table::timely::dataflow::Scope;
 use diff_table::compute::trace::{Row, RowTrace, Time, arrange_rows};
 use diff_table::data::{Layout, Schema};
+use diff_table::differential_dataflow::operators::arrange::Arranged;
+use diff_table::timely::dataflow::Scope;
 
 struct BigOrders {
     inputs: Vec<String>,

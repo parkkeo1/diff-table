@@ -33,19 +33,19 @@ diff-table dashboard --url http://127.0.0.1:8080
 Every command has a `--help` that lists its flags and their defaults. Here's the cluster those commands build, with the ports they use:
 
 ```mermaid
-flowchart TB
+flowchart LR
     C["coordinator<br/>:7000"]
-    subgraph groups["timely connections on :7200 and :7201"]
-        W0["worker --group 0<br/>rows on :7100"]
-        W1["worker --group 1<br/>rows on :7101"]
-    end
+    W0["worker 0<br/>:7100, :7200"]
+    W1["worker 1<br/>:7101, :7201"]
     V["view-server<br/>:8080"]
     D["dashboard"]
-    C <--> groups
-    C <--> V
-    groups -->|"row links"| V
-    V <-->|"HTTP"| D
+    C --- W0 & W1 & V
+    W0 <-->|timely| W1
+    W0 & W1 -->|rows| V
+    V <-->|HTTP| D
 ```
+
+Each worker listens on one port for row links and one for timely connections.
 
 To spread the cluster across machines, bind each listener to an interface the other machines can reach. If they reach it at a different address, say so with `--row-address`, `--timely-address`, or `--url`.
 

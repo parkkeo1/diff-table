@@ -68,7 +68,6 @@ Plans can join two tables, but only in one way so far. In a _lookup join_, each 
 ```rust
 use diff_table::plan::{JoinHow, source};
 
-// Each order meets the quote of its contract, if there is one.
 let priced = source("orders").join(source("quotes"), "contract", JoinHow::Left);
 ```
 

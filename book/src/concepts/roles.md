@@ -18,13 +18,13 @@ flowchart TB
     V["View server"]
     K["Clients"]
 
-    C <-->|"cluster links:<br/>joins, commands,<br/>reports, strings"| timely
-    C <-->|"control link:<br/>plans, subscriptions"| V
-    timely -->|"row links:<br/>rows, progress"| V
-    V <-->|"client protocol"| K
+    C <-->|cluster links| timely
+    C <-->|control link| V
+    timely -->|row links| V
+    V <-->|client protocol| K
 ```
 
-Each arrow is a kind of _link_. Inside one process, links are channels, and between processes, they're TCP connections.
+Each arrow is a kind of _link_. Cluster links carry joins, commands, reports, and strings. The control link carries plans and subscriptions, and row links carry rows and progress. Inside one process, links are channels, and between processes, they're TCP connections.
 
 The roles run the same code either way. [Links](../reference/links.md) has the details.
 
