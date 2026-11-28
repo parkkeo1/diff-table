@@ -8,7 +8,7 @@ Live views over trading data are a good example. In today's markets, datasets of
 
 diff-table is built on [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental part: when an input changes, it computes how each output changes, without computing the whole output again.
 
-diff-table is a library, not a standalone application. You use it in your own Rust application, which provides the data sources, runs the cluster, and serves clients.
+diff-table isn't a standalone application. You use it in your own Rust application, which provides the data sources, runs the cluster, and serves clients.
 
 ## Features
 
