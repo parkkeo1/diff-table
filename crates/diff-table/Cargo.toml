@@ -11,9 +11,6 @@ keywords.workspace = true
 categories.workspace = true
 description = "Live, ticking tables as incremental views, built on timely and differential dataflow in Rust."
 readme = "../../README.md"
-# The proto files ship with the crate, so clients in other languages can generate code from
-# them. The buf config and the proptest regressions are only for development.
-exclude = ["proto/buf.yaml", "proptest-regressions"]
 
 [features]
 default = ["cluster"]
