@@ -14,10 +14,13 @@ description = "The worker side of diff-table: sources, upsert, the feed, the com
 diff-table-data = { workspace = true }
 diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }
+flume = { workspace = true }
+metrics = { workspace = true }
 differential-dataflow = { workspace = true }
 rustc-hash = { workspace = true }
 thiserror = { workspace = true }
 timely = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

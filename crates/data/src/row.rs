@@ -17,6 +17,7 @@
 //! Readers trust the rows that they read: a row must match the encodings of its layout. A
 //! reader panics if a row is shorter than its encodings say.
 
+use crate::dict::DictionaryId;
 use crate::schema::Encoding;
 
 /// The number of columns in one block of the block index.
@@ -257,13 +258,52 @@ const fn index_entry(columns: usize, block: usize) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     encodings: Vec<Encoding>,
+    /// The columns whose values can hold dictionary IDs.
+    dict_cols: Vec<usize>,
 }
 
 impl Layout {
     /// Creates a layout of columns with the encodings `encodings`.
     #[must_use]
     pub fn new(encodings: Vec<Encoding>) -> Self {
-        Self { encodings }
+        let dict_cols = (0..encodings.len())
+            .filter(|&c| has_dict(&encodings[c]))
+            .collect();
+        Self {
+            encodings,
+            dict_cols,
+        }
+    }
+
+    /// Returns true if a row can hold dictionary IDs, in a column or inside a list or a map.
+    #[must_use]
+    pub fn has_dictionaries(&self) -> bool {
+        !self.dict_cols.is_empty()
+    }
+
+    /// Calls `f` with the dictionary and the ID of each dictionary value in `row`. This covers
+    /// the IDs inside lists and maps. An ID can come more than once.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use diff_table_data::{DictionaryId, Encoding, Layout, RowWriter};
+    ///
+    /// let d = DictionaryId::new(7);
+    /// let layout = Layout::new(vec![Encoding::Int, Encoding::Dict(d)]);
+    /// let mut w = RowWriter::new(2);
+    /// w.int(1);
+    /// w.dict(42);
+    /// let mut ids = Vec::new();
+    /// layout.dict_ids(w.finish(), |dictionary, id| ids.push((dictionary, id)));
+    /// assert_eq!(ids, [(d, 42)]);
+    /// ```
+    pub fn dict_ids(&self, row: &[u8], mut f: impl FnMut(DictionaryId, u32)) {
+        for &col in &self.dict_cols {
+            if let Some((at, _)) = self.span(row, col) {
+                visit_dicts(row, at, &self.encodings[col], &mut f);
+            }
+        }
     }
 
     /// Returns the encodings of the columns.
@@ -506,6 +546,53 @@ fn skip(row: &[u8], at: usize, encoding: &Encoding) -> usize {
             }
             next
         }
+    }
+}
+
+/// Returns true if a value with the encoding `encoding` can hold dictionary IDs.
+fn has_dict(encoding: &Encoding) -> bool {
+    match encoding {
+        Encoding::Dict(_) => true,
+        Encoding::Float | Encoding::Int | Encoding::Bytes => false,
+        Encoding::List(inner) => has_dict(inner),
+        Encoding::Map(key, value) => has_dict(key) || has_dict(value),
+    }
+}
+
+/// Calls `f` with each dictionary ID in the value with the encoding `encoding` that starts at
+/// `at`, and returns the position after the value.
+fn visit_dicts(
+    row: &[u8],
+    at: usize,
+    encoding: &Encoding,
+    f: &mut impl FnMut(DictionaryId, u32),
+) -> usize {
+    match encoding {
+        Encoding::Dict(d) => {
+            let (id, next) = get_varint(row, at);
+            f(*d, u32::try_from(id).expect("a dictionary ID fits in u32"));
+            next
+        }
+        Encoding::List(inner) if has_dict(inner) => {
+            let (n, bitmap, mut next) = get_collection(row, at);
+            for i in 0..n {
+                if is_set(&row[bitmap..], i) {
+                    next = visit_dicts(row, next, inner, f);
+                }
+            }
+            next
+        }
+        Encoding::Map(key, value) if has_dict(encoding) => {
+            let (n, bitmap, mut next) = get_collection(row, at);
+            for i in 0..n {
+                next = visit_dicts(row, next, key, f);
+                if is_set(&row[bitmap..], i) {
+                    next = visit_dicts(row, next, value, f);
+                }
+            }
+            next
+        }
+        _ => skip(row, at, encoding),
     }
 }
 

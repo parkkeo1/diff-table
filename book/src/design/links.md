@@ -84,6 +84,16 @@ When the view server reads slowly, changes wait in the outbox, and the outbox me
 
 So the outbox holds about one entry for each row of the subscribed nodes, not one entry for each change. If it grows past its limit, the worker group closes the row link. The view server then starts its compute session again, and its clients get new snapshots.
 
+### The row sender
+
+Each worker group has one **row sender**, which owns the outboxes of its row links. A worker sends its batches to the row sender on a channel with no limit, so it never waits. Each worker sends its rows before its progress on that channel. So when every worker of the group passes a time, the rows of every worker are already in the outbox, and the row sender can add the progress of the group. The row sender also adds the strings of new dictionary IDs before the rows that use them.
+
+A writer thread for each row link takes the messages from its outbox and sends them on the link. The link has a limit, so a send waits while the view server reads slowly, and the messages wait in the outbox. Each thread waits only for its own events, such as a new message, room on the link, or the end of the session. Nothing checks on a timer.
+
+### Bindings in exports
+
+A cluster binding ID has the compute session in its high 32 bits, and the view server's own ID for the binding in its low 32 bits. The key of each row of a bound node starts with its binding ID. So the rows of one session are next to each other in key order, and an export with the scope `Bindings` finds them with one seek. It changes no key. The view server takes the low 32 bits to find its own binding.
+
 ## Failures
 
 A link that breaks ends the role or the session at its other end:

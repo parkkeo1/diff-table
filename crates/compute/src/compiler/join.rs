@@ -97,10 +97,10 @@ impl OnValue {
 /// Writes an output row: the columns of a left row, then the columns of a right row, or nulls.
 #[derive(Debug)]
 pub(crate) struct Concat {
-    pub(crate) left: Layout,
-    pub(crate) right: Layout,
-    pub(crate) spans: Vec<Option<(usize, usize)>>,
-    pub(crate) writer: RowWriter,
+    left: Layout,
+    right: Layout,
+    spans: Vec<Option<(usize, usize)>>,
+    writer: RowWriter,
 }
 
 impl Concat {
@@ -145,14 +145,20 @@ impl Concat {
     }
 }
 
+/// The kind of a join.
+pub(crate) enum JoinKind<'s> {
+    /// Only the left rows that meet a right row.
+    Inner,
+    /// Every left row. A left row that meets no right row gets nulls. `all` has all the left
+    /// rows, by key.
+    Left { all: Rows<'s> },
+}
+
 /// Joins the left rows `by_value` with the rows of `right`, by the keys of `right`. The
 /// output keys are the left keys. `concat` writes the output rows, and it runs inside `fault`.
-///
-/// For a left join, `left` has all the left rows, and a left row that meets no right row gets
-/// nulls. For an inner join, `left` is `None`.
 pub(crate) fn join<'s>(
     by_value: ByValue<'s>,
-    left: Option<Rows<'s>>,
+    kind: JoinKind<'s>,
     right: Rows<'s>,
     concat: [Concat; 2],
     fault: &Fault,
@@ -168,14 +174,14 @@ pub(crate) fn join<'s>(
     let right_arranged = arrange_by_hash(right, "JoinRight");
     let [mut both, mut pad] = concat;
     let f = fault.clone();
-    let rows = match left {
-        None => left_arranged.join_core(
+    let rows = match kind {
+        JoinKind::Inner => left_arranged.join_core(
             right_arranged,
             move |_value: &[u8], (key, l): &(Vec<u8>, Row), r: &Row| {
                 f.run(|| (key.clone(), both.row(l, Some(r))))
             },
         ),
-        Some(left) => {
+        JoinKind::Left { all } => {
             // Each output also carries its left row, so that the join can find the left rows
             // that meet no right row: all the left rows, less the ones that meet one. A right
             // key is unique, so a left row meets at most one right row.
@@ -187,7 +193,7 @@ pub(crate) fn join<'s>(
             );
             let matched = joined.clone().map(|(key, l, _)| (key, l));
             let f = fault.clone();
-            let unmatched = left
+            let unmatched = all
                 .concat(matched.negate())
                 .flat_map(move |(key, l)| f.run(|| (key, pad.row(&l, None))));
             joined.map(|(key, _, row)| (key, row)).concat(unmatched)

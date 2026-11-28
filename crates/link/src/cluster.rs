@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use diff_table_data::DictionaryId;
-use diff_table_plan::{BindingId, BindingValues, Catalog, Plan};
+use diff_table_plan::{BindingId, BindingValues, Plan};
 use serde::{Deserialize, Serialize};
 
 use crate::control::NodeSchema;
@@ -105,9 +105,8 @@ pub enum Command {
         node: NodeId,
         /// The plan of the node.
         plan: Arc<Plan>,
-        /// The published nodes and sources that the plan can read.
-        catalog: Arc<Catalog>,
-        /// The node of each source name of the plan.
+        /// The node of each source name of the plan. A worker finds the types of the inputs
+        /// from these nodes, so the command carries no catalog.
         inputs: Vec<(String, NodeId)>,
     },
     /// Builds an export, which sends the rows of a node to a compute session.

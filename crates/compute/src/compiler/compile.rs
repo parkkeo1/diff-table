@@ -21,7 +21,7 @@ use super::agg::{AggPlan, Contributor, Finisher, Slot, aggregate};
 use super::cross::{Bindings, Guarded, RowLogic, cross};
 use super::dicts::{DictCache, DictSlot, PlanDicts};
 use super::eval::{CExpr, Input, Read, V, Write, read_of, write, write_of};
-use super::join::{Concat, OnValue, join};
+use super::join::{Concat, JoinKind, OnValue, join};
 use super::page::{PageSpec, Reader, SortSpec, page};
 use crate::fault::Fault;
 use crate::trace::{Diff, Row, RowTrace, Rows, Time, arrange_rows};
@@ -795,8 +795,11 @@ impl<'s> Compiler<'_, 's> {
                 Layout::new(right_encodings.clone()),
             )
         });
-        let left_all = (how == JoinHow::Left).then_some(left_rows);
-        let rows = join(by_value, left_all, right_rows, concat, &self.fault);
+        let kind = match how {
+            JoinHow::Inner => JoinKind::Inner,
+            JoinHow::Left => JoinKind::Left { all: left_rows },
+        };
+        let rows = join(by_value, kind, right_rows, concat, &self.fault);
         let encodings: Vec<Encoding> = left_encodings.into_iter().chain(right_encodings).collect();
         let outputs = self.columns(&ty.fields, &encodings)?;
         Ok(Node {

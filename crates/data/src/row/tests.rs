@@ -339,3 +339,42 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn dict_ids_finds_the_ids_inside_lists_and_maps() {
+    let (a, b) = (DictionaryId::new(1), DictionaryId::new(2));
+    let layout = Layout::new(vec![
+        Encoding::Bytes,
+        list(Encoding::Dict(a)),
+        Encoding::Int,
+        map(Encoding::Dict(b), list(Encoding::Dict(a))),
+        Encoding::Dict(b),
+        map(Encoding::Bytes, Encoding::Float),
+    ]);
+    assert!(layout.has_dictionaries());
+    let row = write(&[
+        Some(Value::Bytes(b"x".to_vec())),
+        Some(Value::List(vec![
+            Some(Value::Dict(3)),
+            None,
+            Some(Value::Dict(4)),
+        ])),
+        Some(Value::Int(-5)),
+        Some(Value::Map(vec![
+            (
+                Value::Dict(6),
+                Some(Value::List(vec![Some(Value::Dict(7))])),
+            ),
+            (Value::Dict(8), None),
+        ])),
+        None,
+        Some(Value::Map(vec![(
+            Value::Bytes(b"k".to_vec()),
+            Some(Value::Float(1.0)),
+        )])),
+    ]);
+    let mut ids = Vec::new();
+    layout.dict_ids(&row, |d, id| ids.push((d, id)));
+    assert_eq!(ids, [(a, 3), (a, 4), (b, 6), (a, 7), (b, 8)]);
+    assert!(!Layout::new(vec![Encoding::Int, list(Encoding::Bytes)]).has_dictionaries());
+}
