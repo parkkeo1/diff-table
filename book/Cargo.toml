@@ -8,5 +8,8 @@ repository.workspace = true
 publish = false
 description = "Compiles the code samples of the diff-table book with `cargo test`."
 
+[dev-dependencies]
+diff-table = { workspace = true }
+
 [lints]
 workspace = true

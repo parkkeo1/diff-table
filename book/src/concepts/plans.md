@@ -6,7 +6,29 @@ This chapter explains how you describe a view, and how one view serves many view
 
 A **plan** describes a view. It names its input nodes, lists the operations to apply, and declares its parameters. In Rust, you build a plan with functions in the style of Polars, such as `col`, `lit`, and `filter`. Clients in other languages build the same plan as protobuf messages.
 
+For example, this plan finds the regions with the largest total order size. Each viewer chooses the smallest order to count and the number of regions to show:
+
+```rust
+use diff_table::data::DataType;
+use diff_table::plan::{ParamDef, Plan, col, param, source};
+
+let view = Plan::new(
+    "top_regions",
+    source("orders")
+        .filter(col("size").gt_eq(param("min_size")))
+        .group_by([col("region")])
+        .agg([col("size").sum().alias("total")])
+        .sort([col("total")], &[true])
+        .head(param("limit")),
+)
+.with_param(ParamDef::new("min_size", DataType::Float64, 0.0))
+.with_param(ParamDef::new("limit", DataType::Int64, 10));
+# assert_eq!(view.params.len(), 2);
+```
+
 When a plan arrives, the coordinator checks it against the catalog. It checks that each input exists, that each column exists, and that each expression has a valid type. Then it compiles the plan into differential dataflow operators on every worker.
+
+Two plans can compute the same rows with different names. So the coordinator gives each plan a **plan key**. The key leaves out the name of the view, the names of its parameters, and their default values. Plans with equal keys share one node.
 
 A **lookup join** matches each row of a table with at most one row of a second table. It finds the row whose key equals the value of a column in the first table. The output has the same key and the same number of rows as the first table. A left join keeps the rows that have no match, with nulls in the columns of the second table. General joins come in a later version.
 

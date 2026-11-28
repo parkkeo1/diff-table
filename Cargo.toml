@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/data", "crates/diff-table"]
+members = ["book", "crates/data", "crates/diff-table", "crates/plan"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -13,7 +13,10 @@ categories = ["database-implementations", "concurrency"]
 
 [workspace.dependencies]
 # Workspace crates.
+diff-table = { path = "crates/diff-table" }
 diff-table-data = { path = "crates/data" }
+diff-table-plan = { path = "crates/plan" }
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 
 # Third-party crates: every version is set here once.
 proptest = { version = "1.12", default-features = false, features = ["std"] }
