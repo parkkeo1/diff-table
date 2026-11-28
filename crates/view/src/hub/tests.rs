@@ -555,7 +555,7 @@ fn a_new_compute_session_defines_the_nodes_again_and_sends_new_snapshots() {
         events(&hub.take_outputs(), CLIENT),
         [ClientEvent::Status { live: false }]
     );
-    // While the session is down, a define fails at once.
+    // While the session is down, a define waits for the next session.
     hub.client(
         CLIENT,
         ClientRequest::Define {
@@ -564,13 +564,7 @@ fn a_new_compute_session_defines_the_nodes_again_and_sends_new_snapshots() {
             name: None,
         },
     );
-    assert!(matches!(
-        &events(&hub.take_outputs(), CLIENT)[..],
-        [ClientEvent::Error {
-            request: Some(8),
-            ..
-        }]
-    ));
+    assert_eq!(events(&hub.take_outputs(), CLIENT), []);
 
     let session = SessionId::new(4);
     open_session(&mut hub, session);
@@ -578,7 +572,14 @@ fn a_new_compute_session_defines_the_nodes_again_and_sends_new_snapshots() {
     assert_eq!(events(&out, CLIENT), [ClientEvent::Status { live: true }]);
     let mut next = 20;
     answer_defines(&mut hub, &out, &mut next);
-    let export = subscribed(&hub.take_outputs(), session);
+    let out = hub.take_outputs();
+    assert!(
+        events(&out, CLIENT)
+            .iter()
+            .any(|e| matches!(e, ClientEvent::Defined { request: 8, .. })),
+        "the new session answers the define that waited"
+    );
+    let export = subscribed(&out, session);
     send_rows(&mut hub, 1, export, &[(b"b", b"2", 0, 1)]);
     for group in 0..2 {
         progress(&mut hub, group, export, 1);
@@ -747,5 +748,34 @@ fn a_node_that_its_client_drops_during_its_define_is_released_once() {
         [ControlRequest::Release {
             node: ComputeNode::new(7)
         }]
+    );
+}
+
+#[test]
+fn a_define_in_flight_when_the_session_ends_waits_for_the_next_session() {
+    let mut hub = hub();
+    hub.client(
+        CLIENT,
+        ClientRequest::Define {
+            request: 3,
+            plan: view(),
+            name: None,
+        },
+    );
+    hub.take_outputs();
+    hub.session_lost();
+    assert_eq!(
+        events(&hub.take_outputs(), CLIENT),
+        [ClientEvent::Status { live: false }],
+        "the define does not fail"
+    );
+    open_session(&mut hub, SessionId::new(4));
+    let out = hub.take_outputs();
+    let mut next = 20;
+    answer_defines(&mut hub, &out, &mut next);
+    assert!(
+        events(&hub.take_outputs(), CLIENT)
+            .iter()
+            .any(|e| matches!(e, ClientEvent::Defined { request: 3, .. }))
     );
 }

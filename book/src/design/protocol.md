@@ -22,7 +22,7 @@ The IR stays the form that the rest of diff-table uses. Protobuf lets every fiel
 
 A client opens a session with the call `Session`. The view server answers with a stream of events, and the session lasts as long as the stream.
 
-The first event, `Opened`, gives the ID of the session and the address of the view server. A `Status` event tells the client whether the view server has a live compute session. While it does not, the viewports keep their rows, and they get new snapshots when the compute session opens again. The client sends its requests to that address with the unary calls `List`, `Define`, `Release`, `Open`, `Set`, and `Close`. Each request names the session. So a load balancer can spread new sessions over many view servers, and it needs no sticky routing.
+The first event, `Opened`, gives the ID of the session and the address of the view server. A `Status` event tells the client whether the view server has a live compute session. While it does not, the viewports keep their rows, and a define waits. When the compute session opens again, the viewports get new snapshots, and the define gets its answer. The client sends its requests to that address with the unary calls `List`, `Define`, `Release`, `Open`, `Set`, and `Close`. Each request names the session. So a load balancer can spread new sessions over many view servers, and it needs no sticky routing.
 
 This diagram shows the start of a session, a define, and the first rows of a viewport:
 

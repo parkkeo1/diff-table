@@ -230,7 +230,8 @@ pub enum ClientRequest {
         request: u64,
     },
     /// Defines a node from a plan. With a name, the node is published. A plan that only reads
-    /// a node by its name, such as `source("orders")`, is that node.
+    /// a node by its name, such as `source("orders")`, is that node. Without a compute
+    /// session, the define waits for the next session.
     Define {
         /// The number of the request, for the answer.
         request: u64,

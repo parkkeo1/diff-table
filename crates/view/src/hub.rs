@@ -276,18 +276,13 @@ impl Hub {
                 self.error(client, Some(request), None, SESSION_ENDED.into());
             }
         }
-        let mut never_built = Vec::new();
-        for (&id, n) in &mut self.nodes {
+        // A node whose define was in flight keeps its waiting clients. The next session
+        // defines it again, as it does every node.
+        for n in self.nodes.values_mut() {
             n.compute = None;
             n.subscription = None;
             n.bindings.clear();
             n.stores.clear();
-            if n.schema.is_none() {
-                never_built.push(id);
-            }
-        }
-        for id in never_built {
-            self.fail(id, SESSION_ENDED, false);
         }
         for v in self.viewports.values_mut() {
             v.shown = None;
@@ -556,14 +551,16 @@ impl Hub {
         }
     }
 
+    /// Defines a node for `client`. Without a compute session, the define waits, because the
+    /// next session defines every node of the hub.
     fn define(&mut self, client: ClientId, request: u64, plan: Plan, name: Option<String>) {
-        if self.compute.is_none() {
-            return self.error(client, Some(request), None, NO_SESSION.into());
-        }
         let key = plan.key();
         if let Some(&id) = self.by_key.get(&key) {
             let n = self.nodes.get_mut(&id).expect("the node is known");
             if let Some(name) = name.filter(|name| n.name.as_ref() != Some(name)) {
+                if self.compute.is_none() {
+                    return self.error(client, Some(request), None, NO_SESSION.into());
+                }
                 let pending = Pending::Publish {
                     node: id,
                     client,
@@ -590,7 +587,9 @@ impl Hub {
         n.waiting.push((client, request));
         self.nodes.insert(id, n);
         self.by_key.insert(key, id);
-        self.send_define(id);
+        if self.compute.is_some() {
+            self.send_define(id);
+        }
     }
 
     /// Adds `client` to the holders of `id`, and answers its define request.

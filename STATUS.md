@@ -32,6 +32,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## New issues from this session
 
+- **Fixed: a define before the compute session failed.** CI caught it in the demo test, and the dashboard had the same race. Now a define waits for the session, and so does a define in flight when a session ends.
 - **Book code is not tested.** The plan example in `concepts/plans.md` compiles today (checked by hand), but no test compiles it. Consider `mdbook test` with the crate on its path, or a doc test that includes the chapter.
 - **The mdbook-mermaid build warns** that it was built against mdbook 0.5.0, and we run 0.5.4. The build works.
 - **Subgraph edges in Mermaid** leave empty space under the subgraph in two diagrams (roles and demo). It is cosmetic.

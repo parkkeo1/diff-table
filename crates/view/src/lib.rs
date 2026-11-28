@@ -15,8 +15,9 @@
 //!   progress past *t* from every worker group. Then it sends each client the changes of all
 //!   its viewports as one update. So the viewports of one client always agree.
 //! - **New compute sessions.** When a link to the cluster breaks, the compute session ends.
-//!   The hub keeps its clients, viewports, and nodes. When a new session opens, it defines
-//!   its nodes again, and each viewport gets a new snapshot.
+//!   The hub keeps its clients, viewports, and nodes. A define waits until a session is
+//!   open. When a new session opens, the hub defines its nodes again, and each viewport gets
+//!   a new snapshot.
 //!
 //! The runtime of the view server owns the links. It gives the hub the events of the control
 //! link ([`Hub::control`]), the messages of the row links ([`Hub::rows`]), and the requests of
