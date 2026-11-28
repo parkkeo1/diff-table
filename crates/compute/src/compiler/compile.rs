@@ -104,6 +104,10 @@ pub enum CompileError {
     /// The plan reads a node that does not run on this worker.
     #[error("the node {0:?} does not run")]
     NotRunning(String),
+    /// The plan reads a node with parameters. The rows of such a node belong to the bindings
+    /// of each session, so no other node can read them.
+    #[error("the node {0:?} has parameters, so a plan cannot read it")]
+    ReadsBound(String),
     /// The plan is valid, but the compiler does not support it yet.
     #[error("{at}: {what} is not supported yet")]
     NotYet {
@@ -892,10 +896,11 @@ impl<'s> Compiler<'_, 's> {
                 let rt = dtype(self, right)?;
                 let l = self.expr(left, n, at)?;
                 let r = self.expr(right, n, at)?;
-                self.binary(*op, l, &lt, r, &rt, at)?
+                let b = self.binary(*op, l, &lt, r, &rt, at)?;
+                wrap32(b, &dtype(self, e)?)
             }
             Expr::Not(x) => CExpr::Not(Box::new(self.expr(x, n, at)?)),
-            Expr::Neg(x) => CExpr::Neg(Box::new(self.expr(x, n, at)?)),
+            Expr::Neg(x) => wrap32(CExpr::Neg(Box::new(self.expr(x, n, at)?)), &dtype(self, e)?),
             Expr::IsNull(x) => CExpr::IsNull {
                 expr: Box::new(self.expr(x, n, at)?),
                 negate: false,
@@ -944,9 +949,9 @@ impl<'s> Compiler<'_, 's> {
     ) -> Result<CExpr, CompileError> {
         let eq = matches!(op, BinaryOp::Eq | BinaryOp::NotEq);
         // Put a literal on the right. Only comparisons swap, and an ordering flips.
-        let (l, lt, r, rt, op) = match (&l, &r) {
-            (CExpr::Lit(V::Str(_)), _) if op.is_comparison() => (r, rt, l, lt, flip(op)),
-            _ => (l, lt, r, rt, op),
+        let (l, lt, r, op) = match (&l, &r) {
+            (CExpr::Lit(V::Str(_)), _) if op.is_comparison() => (r, rt, l, flip(op)),
+            _ => (l, lt, r, op),
         };
         Ok(match (l, r) {
             (
@@ -988,15 +993,21 @@ impl<'s> Compiler<'_, 's> {
                     ))),
                 }
             }
-            (l, r) => {
-                let _ = rt;
-                CExpr::Binary {
-                    op,
-                    left: Box::new(l),
-                    right: Box::new(r),
-                }
-            }
+            (l, r) => CExpr::Binary {
+                op,
+                left: Box::new(l),
+                right: Box::new(r),
+            },
         })
+    }
+}
+
+/// Wraps the integer result of an `Int32` operation to 32 bits.
+fn wrap32(e: CExpr, dtype: &DataType) -> CExpr {
+    if *dtype == DataType::Int32 {
+        CExpr::Wrap32(Box::new(e))
+    } else {
+        e
     }
 }
 

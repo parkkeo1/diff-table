@@ -53,7 +53,6 @@
 //!
 //! let mut part: Box<dyn Source> = Box::new(Empty);
 //! part.poll()?;
-//! assert_eq!(part.stats().records, 0);
 //! # Ok::<(), SourceError>(())
 //! ```
 
@@ -98,11 +97,6 @@ pub trait Source {
 
     /// Closes the input of the part. The arrangement stays readable.
     fn close(&mut self);
-
-    /// Returns the counts of this part since it started. The default has no counts.
-    fn stats(&self) -> SourceStats {
-        SourceStats::default()
-    }
 }
 
 impl<S: Source + ?Sized> Source for Box<S> {
@@ -120,28 +114,6 @@ impl<S: Source + ?Sized> Source for Box<S> {
 
     fn close(&mut self) {
         (**self).close();
-    }
-
-    fn stats(&self) -> SourceStats {
-        (**self).stats()
-    }
-}
-
-/// The counts of one worker's part of a source, since it started.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SourceStats {
-    /// The records that the part read, including deletes.
-    pub records: u64,
-    /// True if the part read all the records that were in the source when it started.
-    pub caught_up: bool,
-}
-
-impl SourceStats {
-    /// Creates counts with `records` records read, and `caught_up`.
-    #[must_use]
-    pub const fn new(records: u64, caught_up: bool) -> Self {
-        Self { records, caught_up }
     }
 }
 

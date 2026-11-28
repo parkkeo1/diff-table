@@ -16,12 +16,12 @@ fn nz(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("not zero")
 }
 
-/// Builds the part of `source` on this worker, and ticks it until `done` holds for its
-/// counts. Returns the rows of its arrangement.
+/// Builds the part of `source` on this worker, and ticks it until `done` holds. Returns the
+/// rows of its arrangement.
 fn run_part(
     worker: &mut timely::worker::Worker,
     source: &FeedSource,
-    mut done: impl FnMut(&SourceStats) -> bool,
+    mut done: impl FnMut() -> bool,
 ) -> Vec<(Vec<u8>, Vec<u8>)> {
     let probe = ProbeHandle::new();
     let dictionaries = Arc::default();
@@ -32,7 +32,7 @@ fn run_part(
         (built.source, built.arranged.trace)
     });
     let mut time = 0;
-    while !done(&part.stats()) {
+    while !done() {
         part.poll().expect("a feed does not fail");
         part.commit(time);
         worker.step_while(|| probe.less_than(&(time + 1)));
@@ -77,7 +77,9 @@ fn the_records_of_a_key_reach_one_worker_in_order() {
     let (s, r) = (Arc::clone(&source), Arc::clone(&rows));
     timely::execute(timely::Config::process(2), move |worker| {
         let (index, peers) = (worker.index(), worker.peers());
-        let mine = run_part(worker, &s, |stats| stats.caught_up);
+        // A part reads its partitions in each tick, so when no record waits, every record of
+        // this worker is in its arrangement.
+        let mine = run_part(worker, &s, || feed.pending() == 0);
         for (key, _) in &mine {
             assert_eq!(
                 feed.partition_of(key) % peers,
@@ -113,13 +115,7 @@ fn a_part_catches_up_on_the_records_from_before_it_started() {
         feed.push(&[i], Some(&[i]));
     }
     timely::execute_directly(move |worker| {
-        let rows = run_part(worker, &source, |stats| {
-            assert!(
-                stats.records > 0 || !stats.caught_up,
-                "a part with records to read is not caught up at the start"
-            );
-            stats.caught_up
-        });
+        let rows = run_part(worker, &source, || feed.pending() == 0);
         assert_eq!(rows.len(), 3);
         assert_eq!(feed.pushed(), 3);
     });
@@ -152,7 +148,9 @@ fn a_full_partition_makes_push_wait_until_its_worker_reads() {
     assert_eq!((feed.pending(), feed.pushed()), (2, 2));
 
     timely::execute_directly(move |worker| {
-        let rows = run_part(worker, &source, |stats| stats.records == 10);
+        let rows = run_part(worker, &source, || {
+            feed.pushed() == 10 && feed.pending() == 0
+        });
         assert_eq!(rows.len(), 10);
     });
     pusher.join().expect("the pusher ends");

@@ -66,7 +66,8 @@ impl BindingValues {
     /// # Errors
     ///
     /// Returns an error if the number of values is not the number of parameters, or if a
-    /// value does not fit the type of its parameter.
+    /// value does not fit the type of its parameter. A null fits only a parameter whose
+    /// default is null.
     pub fn encode(params: &[ParamDef], mut values: Vec<Literal>) -> Result<Self, ParamError> {
         if values.len() != params.len() {
             return Err(ParamError::WrongCount {
@@ -75,7 +76,8 @@ impl BindingValues {
             });
         }
         for (value, p) in values.iter_mut().zip(params) {
-            if !value.fits(&p.dtype) {
+            let null = matches!(value, Literal::Null);
+            if !value.fits(&p.dtype) || (null && !p.nullable()) {
                 return Err(ParamError::BadValue {
                     name: p.name.clone(),
                     dtype: p.dtype.clone(),
@@ -107,16 +109,26 @@ impl BindingValues {
 }
 
 /// Gives each value one form for the type `dtype`, so that equal values have equal bytes.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn normalize(value: &mut Literal, dtype: &DataType) {
-    match value {
-        // An integer for a float parameter becomes a float. An `i64` above 2^53 loses its
-        // lowest bits, as it does in Polars.
-        #[allow(clippy::cast_precision_loss)]
-        Literal::Int(i) if dtype.is_float() => *value = Literal::Float(*i as f64),
+    // An integer for a float parameter becomes a float. An `i64` above 2^53 loses its lowest
+    // bits, as it does in Polars.
+    if let Literal::Int(i) = *value
+        && dtype.is_float()
+    {
+        *value = Literal::Float(i as f64);
+    }
+    if let Literal::Float(x) = value {
+        // Two values that round to the same `f32` are the same value of a `Float32`.
+        if *dtype == DataType::Float32 {
+            *x = f64::from(*x as f32);
+        }
         // -0.0 equals 0.0, but its bytes differ. NaN has many bit patterns.
-        Literal::Float(x) if *x == 0.0 => *x = 0.0,
-        Literal::Float(x) if x.is_nan() => *x = f64::NAN,
-        _ => {}
+        if *x == 0.0 {
+            *x = 0.0;
+        } else if x.is_nan() {
+            *x = f64::NAN;
+        }
     }
 }
 
@@ -178,8 +190,14 @@ mod tests {
         assert_eq!(a, encode(vec![Literal::Float(-0.0), "IN".into()]));
         assert_ne!(a, encode(vec![Literal::Float(0.0), "OUT".into()]));
         assert_eq!(
-            encode(vec![Literal::Float(f64::NAN), Literal::Null]),
-            encode(vec![Literal::Float(-f64::NAN), Literal::Null])
+            encode(vec![Literal::Float(f64::NAN), "IN".into()]),
+            encode(vec![Literal::Float(-f64::NAN), "IN".into()])
+        );
+        let float32 = [ParamDef::new("x", DataType::Float32, 0.0)];
+        assert_eq!(
+            BindingValues::encode(&float32, vec![Literal::Float(0.1)]),
+            BindingValues::encode(&float32, vec![Literal::Float(f64::from(0.1f32))]),
+            "two values that round to one f32 are one value"
         );
         assert_eq!(
             a.decode(),
@@ -198,6 +216,13 @@ mod tests {
                 got: 0
             })
         );
+        let null = BindingValues::encode(&params(), vec![Literal::Int(0), Literal::Null]);
+        assert!(
+            matches!(null, Err(ParamError::BadValue { name, .. }) if name == "flow"),
+            "null fits only a parameter whose default is null"
+        );
+        let nullable = [ParamDef::new("n", DataType::Int64, Literal::Null)];
+        assert!(BindingValues::encode(&nullable, vec![Literal::Null]).is_ok());
         let int32 = [ParamDef::new("n", DataType::Int32, 0)];
         assert!(BindingValues::encode(&int32, vec![Literal::Int(1 << 40)]).is_err());
         let garbage = BindingValues(Box::new([0xff, 0xff, 0xff]));

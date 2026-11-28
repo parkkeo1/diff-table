@@ -5,7 +5,9 @@ mod support;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use diff_table::plan::{Plan, col, len, source};
+use diff_table::data::DataType;
+use diff_table::plan::{ParamDef, Plan, col, len, param, source};
+use diff_table::view::{ClientEvent, ClientRequest};
 use support::Harness;
 
 fn text(rows: &[&[&str]]) -> Vec<Vec<String>> {
@@ -67,5 +69,40 @@ fn a_client_that_stops_reading_loses_its_session() {
     let want = usize::try_from(n).expect("a small number");
     h.client
         .until(|c| c.viewport(0).rows().len() == want, |_| {});
+    h.stop();
+}
+
+#[test]
+fn a_plan_cannot_read_a_node_with_parameters_even_before_it_is_built() {
+    let mut h = Harness::start(2);
+    let bound = Plan::new("big", source("orders").filter(col("size").gt(param("min"))))
+        .with_param(ParamDef::new("min", DataType::Int64, 0));
+    h.client.send(ClientRequest::Define {
+        request: 1,
+        plan: bound,
+        name: Some("big".into()),
+    });
+    // The second plan arrives before the first node reports its schema.
+    h.client.send(ClientRequest::Define {
+        request: 2,
+        plan: Plan::new("reader", source("big").select([col("id")])),
+        name: None,
+    });
+    let (mut defined, mut refused) = (false, false);
+    while !(defined && refused) {
+        match h.client.recv() {
+            ClientEvent::Defined { request: 1, .. } => defined = true,
+            ClientEvent::Error {
+                request: Some(2),
+                message,
+                ..
+            } => {
+                assert!(message.contains("has parameters"), "{message}");
+                refused = true;
+            }
+            ClientEvent::Defined { request: 2, .. } => panic!("a plan read a node with parameters"),
+            _ => {}
+        }
+    }
     h.stop();
 }

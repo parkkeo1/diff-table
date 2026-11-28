@@ -450,6 +450,11 @@ impl NodeHost {
                 .get(&Dataflow::Node(*id))
                 .and_then(|h| h.node.as_ref())
                 .ok_or_else(|| CompileError::NotRunning(name.clone()))?;
+            // The coordinator checks this too, but it cannot when it sends the build before
+            // the input reports its schema.
+            if state.bound {
+                return Err(CompileError::ReadsBound(name.clone()));
+            }
             imports.push((name.clone(), state.trace.clone(), state.schema.clone()));
         }
         let dataflow = worker.next_dataflow_index();

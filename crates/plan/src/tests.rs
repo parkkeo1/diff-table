@@ -206,6 +206,13 @@ fn plan_keys_leave_out_names_and_defaults() {
         v("a", "min", 1.0).key(),
         "the parameter types are part of the key"
     );
+    let mut nullable = v("d", "min", 1.0);
+    nullable.params[0].default = Literal::Null;
+    assert_ne!(
+        nullable.key(),
+        v("a", "min", 1.0).key(),
+        "a parameter that can be null changes the type of the node"
+    );
     let different = Plan::new("a", source("events").filter(col("m.size").lt(param("min"))))
         .with_param(ParamDef::new("min", DataType::Float64, 1.0));
     assert_ne!(different.key(), v("a", "min", 1.0).key());
@@ -231,6 +238,17 @@ fn type_rules_follow_polars() {
         col("event_time").dt(DtPart::Date).alias("day"),
         col("flow").cast(DataType::String).alias("side_text"),
         col("m.size").cast(DataType::Int64).alias("size_int"),
+        col("m.count").cast(DataType::Int32).alias("same_int"),
+        (col("m.count") + lit(1))
+            .cast(DataType::Int32)
+            .alias("narrow"),
+        col("event_time")
+            .cast(DataType::Date)
+            .cast(DataType::Datetime {
+                unit: TimeUnit::Nanoseconds,
+                time_zone: None,
+            })
+            .alias("date_ns"),
         col("region").is_null().alias("no_region"),
         (!col("region").is_null() & col("m.size").gt(param("min_size"))).alias("both"),
         col("flow").eq(param("flow")).alias("picked"),
@@ -243,7 +261,11 @@ fn type_rules_follow_polars() {
     assert_eq!(got("i32"), ("int32".into(), false));
     assert_eq!(got("i64"), ("int64".into(), false));
     assert_eq!(got("div"), ("float64".into(), false));
-    assert_eq!(got("floordiv"), ("int64".into(), false));
+    assert_eq!(
+        got("floordiv"),
+        ("int64".into(), true),
+        "an integer division by zero is null"
+    );
     assert_eq!(
         got("filled"),
         ("float64".into(), false),
@@ -258,6 +280,17 @@ fn type_rules_follow_polars() {
         got("size_int"),
         ("int64".into(), true),
         "a float that does not fit becomes null"
+    );
+    assert_eq!(got("same_int"), ("int32".into(), false));
+    assert_eq!(
+        got("narrow"),
+        ("int32".into(), true),
+        "an int64 that does not fit becomes null"
+    );
+    assert_eq!(
+        got("date_ns"),
+        ("datetime[ns]".into(), true),
+        "a date after 2262 does not fit nanoseconds"
     );
     assert_eq!(got("no_region"), ("boolean".into(), false));
     assert_eq!(got("both"), ("boolean".into(), false));
@@ -391,6 +424,17 @@ fn errors_name_the_place_and_the_cause() {
         (
             source("events").filter(col("event_time").gt(col("event_date"))),
             "filter: cannot compare datetime[us, UTC] with date",
+        ),
+        (
+            source("events").filter(
+                col("event_time").gt(col("event_time").cast(DataType::Date).cast(
+                    DataType::Datetime {
+                        unit: TimeUnit::Nanoseconds,
+                        time_zone: Some("UTC".into()),
+                    },
+                )),
+            ),
+            "filter: cannot compare datetime[us, UTC] with datetime[ns, UTC]",
         ),
         (
             source("events").filter(col("m.size").gt(param("max_size"))),

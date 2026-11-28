@@ -402,6 +402,19 @@ fn nulls_propagate_and_when_chooses() {
 }
 
 #[test]
+fn int32_arithmetic_wraps_as_in_polars() {
+    let int32 = |e: diff_table_plan::Expr| e.cast(DataType::Int32);
+    let view = source("orders").filter(col("id").lt(lit(3))).select([
+        col("id"),
+        (int32(col("id")) * int32(lit(2_000_000_000))).alias("product"),
+    ]);
+    assert_eq!(
+        run(&Plan::new("v", view), ORDERS).expect("compiles"),
+        rows(&[&["1", "2000000000"], &["2", "-294967296"]])
+    );
+}
+
+#[test]
 fn plans_that_read_missing_nodes_or_use_later_features_are_errors() {
     let err = run(&Plan::new("v", source("trades")), ORDERS).expect_err("no trades");
     assert!(matches!(err, CompileError::Plan(_)), "{err}");

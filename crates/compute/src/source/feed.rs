@@ -48,7 +48,7 @@ use diff_table_data::Schema;
 use rustc_hash::FxHasher;
 use timely::dataflow::Scope;
 
-use super::{Built, Records, Source, SourceError, SourceFactory, SourceStats, Upserter};
+use super::{Built, Records, Source, SourceError, SourceFactory, Upserter};
 use crate::base::BuildContext;
 use crate::trace::{Row, Time};
 
@@ -154,12 +154,6 @@ impl SourceFactory for FeedSource {
         let (upserter, arranged) = Upserter::build(scope, &format!("Feed:{}", self.name));
         let partitions = (0..self.shared.partitions.len())
             .filter(|p| p % peers == index)
-            .map(|p| Owned {
-                index: p,
-                // The records in the partition now are the ones that it had at the start.
-                end: self.shared.partitions[p].lock().pushed,
-                read: 0,
-            })
             .collect();
         Built {
             source: Box::new(Part {
@@ -167,7 +161,6 @@ impl SourceFactory for FeedSource {
                 partitions,
                 upserter,
                 scratch: Records::new(),
-                records: 0,
             }),
             arranged,
         }
@@ -195,7 +188,6 @@ impl Feed {
         let p = self.shared.partition_of(key);
         let mut q = self.shared.partitions[p].wait_for_room(&self.shared.config, 1);
         q.records.push_row(key, row);
-        q.pushed += 1;
         drop(q);
         self.shared.pushed.fetch_add(1, Ordering::Relaxed);
     }
@@ -219,7 +211,6 @@ impl Feed {
             if n > 0 {
                 let mut q = shared.partitions[p].wait_for_room(&shared.config, n);
                 q.records.append(&mut part);
-                q.pushed += n as u64;
                 pushed += n as u64;
             }
         }
@@ -280,8 +271,6 @@ struct Partition {
 #[derive(Debug, Default)]
 struct Queue {
     records: Records,
-    /// The records pushed to this partition since it was made.
-    pushed: u64,
 }
 
 impl Partition {
@@ -305,28 +294,20 @@ impl Partition {
 
 /// A partition that a part reads.
 #[derive(Debug)]
-struct Owned {
-    index: usize,
-    /// The records that the partition had when the part was built.
-    end: u64,
-    /// The records that the part read from it.
-    read: u64,
-}
-
 /// One worker's part of a feed.
 struct Part {
     shared: Arc<Shared>,
-    partitions: Vec<Owned>,
+    /// The indexes of the partitions that this part reads.
+    partitions: Vec<usize>,
     upserter: Upserter,
     /// An empty buffer to swap with the buffer of a partition.
     scratch: Records,
-    records: u64,
 }
 
 impl Source for Part {
     fn poll(&mut self) -> Result<(), SourceError> {
-        for owned in &mut self.partitions {
-            let partition = &self.shared.partitions[owned.index];
+        for &index in &self.partitions {
+            let partition = &self.shared.partitions[index];
             let mut q = partition.lock();
             if q.records.is_empty() {
                 continue;
@@ -334,9 +315,6 @@ impl Source for Part {
             std::mem::swap(&mut q.records, &mut self.scratch);
             drop(q);
             partition.room.notify_all();
-            let n = self.scratch.len() as u64;
-            owned.read += n;
-            self.records += n;
             // When the tick has no records yet, the upserter takes the buffer with no copy,
             // and `scratch` gets its empty buffer.
             self.upserter.append(&mut self.scratch);
@@ -359,13 +337,6 @@ impl Source for Part {
 
     fn close(&mut self) {
         self.upserter.close();
-    }
-
-    fn stats(&self) -> SourceStats {
-        SourceStats::new(
-            self.records,
-            self.partitions.iter().all(|p| p.read >= p.end),
-        )
     }
 }
 

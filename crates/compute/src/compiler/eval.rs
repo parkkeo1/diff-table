@@ -87,6 +87,9 @@ pub(crate) enum CExpr {
     },
     Not(Box<CExpr>),
     Neg(Box<CExpr>),
+    /// The integer result of an `Int32` operation, wrapped to 32 bits. The evaluator computes
+    /// with `i64`, and Polars wraps an `Int32` that overflows.
+    Wrap32(Box<CExpr>),
     IsNull {
         expr: Box<CExpr>,
         negate: bool,
@@ -147,6 +150,7 @@ impl CExpr {
             }
             CExpr::Not(e)
             | CExpr::Neg(e)
+            | CExpr::Wrap32(e)
             | CExpr::IsNull { expr: e, .. }
             | CExpr::Cast { expr: e, .. }
             | CExpr::Dt { expr: e, .. } => f(e),
@@ -218,6 +222,11 @@ impl CExpr {
                 V::Int(i) => V::Int(i.wrapping_neg()),
                 V::Float(f) => V::Float(-f),
                 _ => V::Null,
+            },
+            #[allow(clippy::cast_possible_truncation)]
+            CExpr::Wrap32(e) => match e.eval(r, d) {
+                V::Int(i) => V::Int(i64::from(i as i32)),
+                v => v,
             },
             CExpr::IsNull { expr, negate } => V::Bool((expr.eval(r, d) == V::Null) != *negate),
             CExpr::FillNull { expr, value } => match expr.eval(r, d) {
@@ -328,15 +337,22 @@ fn text_of<'a>(v: &'a V<'_>, d: &'a DictCache) -> Option<&'a [u8]> {
     }
 }
 
-/// Compares two values that the type checker lets a plan compare. Returns `None` if either
-/// is NaN, or if a dictionary ID has no text.
+/// Compares two floats as Polars does: NaN equals NaN and is larger than every other value,
+/// and -0.0 equals 0.0.
+fn float_cmp(x: f64, y: f64) -> Ordering {
+    x.partial_cmp(&y)
+        .unwrap_or_else(|| x.is_nan().cmp(&y.is_nan()))
+}
+
+/// Compares two values that the type checker lets a plan compare. Returns `None` only if a
+/// dictionary ID has no text, which the dictionary authority does not allow.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn compare(a: &V<'_>, b: &V<'_>, d: &mut DictCache) -> Option<Ordering> {
     match (a, b) {
         (V::Int(x), V::Int(y)) => Some(x.cmp(y)),
-        (V::Int(x), V::Float(y)) => (*x as f64).partial_cmp(y),
-        (V::Float(x), V::Int(y)) => x.partial_cmp(&(*y as f64)),
-        (V::Float(x), V::Float(y)) => x.partial_cmp(y),
+        (V::Int(x), V::Float(y)) => Some(float_cmp(*x as f64, *y)),
+        (V::Float(x), V::Int(y)) => Some(float_cmp(*x, *y as f64)),
+        (V::Float(x), V::Float(y)) => Some(float_cmp(*x, *y)),
         (V::Bool(x), V::Bool(y)) => Some(x.cmp(y)),
         (V::Dict(x, s), V::Dict(y, t)) if s == t && x == y => Some(Ordering::Equal),
         _ => {
@@ -503,8 +519,9 @@ fn cast<'a>(v: V<'a>, from: &'a DataType, to: &DataType, d: &mut DictCache) -> V
         (V::Int(t), DataType::Datetime { unit, .. }, DataType::Date) => {
             V::Int(t.div_euclid(per_day(*unit)))
         }
+        // A date after the year 2262 does not fit a datetime of nanoseconds.
         (V::Int(days), DataType::Date, DataType::Datetime { unit, .. }) => {
-            V::Int(days * per_day(*unit))
+            days.checked_mul(per_day(*unit)).map_or(V::Null, V::Int)
         }
         // The other casts that the checker allows keep the value: the type changes, and the
         // form of the value stays.
@@ -592,6 +609,24 @@ mod tests {
             V::Bool(true)
         );
         assert_eq!(binary(BinaryOp::Eq, V::Int(3), V::Null, d), V::Null);
+        // NaN equals NaN and is larger than every other value, as in Polars.
+        let nan = V::Float(f64::NAN);
+        assert_eq!(
+            binary(BinaryOp::Eq, nan.clone(), nan.clone(), d),
+            V::Bool(true)
+        );
+        assert_eq!(
+            binary(BinaryOp::Gt, nan.clone(), V::Int(1), d),
+            V::Bool(true)
+        );
+        assert_eq!(
+            binary(BinaryOp::Lt, V::Float(f64::INFINITY), nan, d),
+            V::Bool(true)
+        );
+        assert_eq!(
+            binary(BinaryOp::Eq, V::Float(-0.0), V::Float(0.0), d),
+            V::Bool(true)
+        );
         let id = d.intern(slot, b"abc");
         assert_eq!(
             binary(
@@ -638,6 +673,20 @@ mod tests {
             cast(V::Int(-1), &us, &DataType::Date, d),
             V::Int(-1),
             "a time before the epoch rounds down"
+        );
+        let ns = DataType::Datetime {
+            unit: TimeUnit::Nanoseconds,
+            time_zone: None,
+        };
+        let year_3000 = 376_200;
+        assert_eq!(
+            cast(V::Int(year_3000), &DataType::Date, &ns, d),
+            V::Null,
+            "a date after 2262 does not fit nanoseconds"
+        );
+        assert_eq!(
+            cast(V::Int(year_3000), &DataType::Date, &us, d),
+            V::Int(year_3000 * 86_400_000_000)
         );
         assert_eq!(civil(0), (1970, 1, 1));
         assert_eq!(civil(20_454), (2026, 1, 1));

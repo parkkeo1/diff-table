@@ -41,7 +41,7 @@ impl Plan {
     /// parameter values, so they can share one node.
     ///
     /// The key leaves out the name of the view, the names of the parameters, and their
-    /// defaults. It keeps the types of the parameters. Compute the key of a plan after it
+    /// defaults. It keeps the types of the parameters, and whether each one can be null. Compute the key of a plan after it
     /// passes [`check`](crate::check), because the key of a plan with an unknown parameter
     /// can match the key of another plan.
     #[must_use]
@@ -60,8 +60,12 @@ impl Plan {
                 *name = format!("${i}");
             }
         });
-        let dtypes: Vec<&DataType> = self.params.iter().map(|p| &p.dtype).collect();
-        let bytes = postcard::to_allocvec(&(dtypes, &root))
+        let types: Vec<(&DataType, bool)> = self
+            .params
+            .iter()
+            .map(|p| (&p.dtype, p.nullable()))
+            .collect();
+        let bytes = postcard::to_allocvec(&(types, &root))
             .expect("postcard encodes every plan, because plans have only plain data");
         PlanKey(bytes.into_boxed_slice())
     }
@@ -94,6 +98,13 @@ impl ParamDef {
             dtype,
             default: default.into(),
         }
+    }
+
+    /// Returns true if the parameter can be null. It can be null only when its default is
+    /// null, so a client cannot set null for a parameter with another default.
+    #[must_use]
+    pub fn nullable(&self) -> bool {
+        matches!(self.default, Literal::Null)
     }
 }
 

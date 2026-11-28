@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use diff_table_data::{DataType, Field};
+use diff_table_data::{DataType, Field, TimeUnit};
 use serde::{Deserialize, Serialize};
 
 use crate::expr::{AggFn, BinaryOp, DtPart, Expr, Literal};
@@ -512,7 +512,7 @@ impl<'a> Checker<'a> {
                 Ok(TypedExpr {
                     name: name.clone(),
                     dtype: p.dtype.clone(),
-                    nullable: matches!(p.default, Literal::Null),
+                    nullable: p.nullable(),
                 })
             }
             Expr::Len => match ctx {
@@ -531,10 +531,13 @@ impl<'a> Checker<'a> {
             Expr::Binary { left, op, right } => {
                 let (l, r) = (sub(left)?, sub(right)?);
                 let dtype = binary_type(*op, &l.dtype, &r.dtype, left, right)?;
+                // An integer division or modulo by zero is null, as in Polars.
+                let by_zero =
+                    matches!(op, BinaryOp::FloorDiv | BinaryOp::Mod) && dtype.is_integer();
                 Ok(TypedExpr {
                     name: l.name,
                     dtype,
-                    nullable: l.nullable || r.nullable,
+                    nullable: l.nullable || r.nullable || by_zero,
                 })
             }
             Expr::Not(x) => {
@@ -586,8 +589,14 @@ impl<'a> Checker<'a> {
                         to: dtype.clone(),
                     });
                 }
-                // A float that does not fit the integer type becomes null.
-                let nullable = t.nullable || (t.dtype.is_float() && dtype.is_integer());
+                // A value that does not fit the new type becomes null: a float that does not
+                // fit an integer, an `Int64` that does not fit an `Int32`, and a date that
+                // does not fit a datetime of microseconds or nanoseconds.
+                let lossy = (t.dtype.is_float() && dtype.is_integer())
+                    || (t.dtype == DataType::Int64 && *dtype == DataType::Int32)
+                    || (t.dtype == DataType::Date
+                        && matches!(dtype, DataType::Datetime { unit, .. } if *unit != TimeUnit::Milliseconds));
+                let nullable = t.nullable || lossy;
                 Ok(TypedExpr {
                     name: t.name,
                     dtype: dtype.clone(),
@@ -787,11 +796,7 @@ fn comparable(
                 _ => Err(no()),
             }
         }
-        (DataType::Datetime { time_zone: a, .. }, DataType::Datetime { time_zone: b, .. })
-            if a == b =>
-        {
-            Ok(())
-        }
+        // Two datetimes compare only with the same unit and time zone, as other types do.
         _ if l == r => Ok(()),
         _ => Err(no()),
     }

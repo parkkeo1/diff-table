@@ -27,9 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use diff_table::compute::base::{BaseNodes, BuildContext};
-use diff_table::compute::source::{
-    Built, Records, Source, SourceError, SourceFactory, SourceStats, Upserter,
-};
+use diff_table::compute::source::{Built, Records, Source, SourceError, SourceFactory, Upserter};
 use diff_table::compute::timely::dataflow::Scope;
 use diff_table::compute::trace::Time;
 use diff_table::data::{
@@ -203,7 +201,6 @@ impl SourceFactory for OrdersSource {
                 book: None,
                 upserter,
                 scratch: Records::new(),
-                records: 0,
             }),
             arranged,
         }
@@ -222,7 +219,6 @@ struct OrdersPart {
     book: Option<Book>,
     upserter: Upserter,
     scratch: Records,
-    records: u64,
 }
 
 impl OrdersPart {
@@ -262,7 +258,6 @@ impl Source for OrdersPart {
         let book = self.book.as_mut().expect("the book exists");
         let to = (book.clock + MAX_STEP).min(now);
         book.advance(to, &mut self.scratch);
-        self.records += self.scratch.len() as u64;
         self.upserter.append(&mut self.scratch);
         Ok(())
     }
@@ -277,14 +272,6 @@ impl Source for OrdersPart {
 
     fn close(&mut self) {
         self.upserter.close();
-    }
-
-    fn stats(&self) -> SourceStats {
-        let caught_up = self
-            .book
-            .as_ref()
-            .is_some_and(|b| now() - b.clock < MAX_STEP);
-        SourceStats::new(self.records, caught_up)
     }
 }
 
@@ -320,7 +307,6 @@ impl SourceFactory for GreeksSource {
                 quoted: HashSet::new(),
                 upserter,
                 row: RowWriter::new(GREEK_COLUMNS),
-                records: 0,
             }),
             arranged,
         }
@@ -341,7 +327,6 @@ struct GreeksPart {
     quoted: HashSet<String>,
     upserter: Upserter,
     row: RowWriter,
-    records: u64,
 }
 
 impl GreeksPart {
@@ -383,7 +368,6 @@ impl GreeksPart {
                         }
                         row.int(now);
                         self.upserter.push(product.as_bytes(), Some(row.finish()));
-                        self.records += 1;
                         self.quoted.remove(&product);
                         quoted.insert(product);
                     }
@@ -393,7 +377,6 @@ impl GreeksPart {
         // The contracts that left the grid, because their expiry closed.
         for gone in std::mem::replace(&mut self.quoted, quoted) {
             self.upserter.push(gone.as_bytes(), None);
-            self.records += 1;
         }
     }
 }
@@ -418,9 +401,5 @@ impl Source for GreeksPart {
 
     fn close(&mut self) {
         self.upserter.close();
-    }
-
-    fn stats(&self) -> SourceStats {
-        SourceStats::new(self.records, self.spot.is_some())
     }
 }
