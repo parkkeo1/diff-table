@@ -6,12 +6,14 @@
 //! requests of the workers through the coordinator. View servers give it their row links.
 
 use std::io;
+use std::net::TcpListener;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use diff_table_compute::base::BaseNodes;
 use diff_table_compute::source::SourceError;
+use diff_table_compute::timely;
 use diff_table_compute::{ControlLink, NodeHost, Numbered, RowSender, RowSenderConfig, StopSignal};
 use diff_table_data::{
     Dictionaries, Dictionary, DictionaryAuthority, DictionaryError, DictionaryId,
@@ -22,6 +24,8 @@ use diff_table_link::{
 };
 use flume::{Receiver, Selector, Sender};
 use rustc_hash::FxHashMap;
+
+use super::mesh::{Mesh, Sockets};
 
 /// Why a worker group stopped.
 #[derive(Debug, thiserror::Error)]
@@ -39,22 +43,24 @@ pub enum GroupError {
     /// A thread of the worker group did not start.
     #[error("a thread of the worker group did not start")]
     Spawn(#[from] io::Error),
-    /// The coordinator started a generation of more than one worker group. Such a generation
-    /// needs a transport between processes.
-    #[error("a generation has {0} worker groups, and this process supports only one")]
-    Members(usize),
+    /// The coordinator started a generation that this worker group cannot run.
+    #[error("the worker group cannot run the generation: {0}")]
+    Generation(String),
     /// The coordinator closed the cluster link.
     #[error("the coordinator closed the cluster link")]
     Disconnected,
 }
 
 /// The settings of a worker group.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct GroupConfig {
     pub(crate) group: GroupId,
     pub(crate) workers: usize,
     /// The address where view servers open row links to the group.
     pub(crate) row_address: String,
+    /// The listener for the timely connections of other worker groups, and the address where
+    /// they reach it. A group with none runs only generations of one group.
+    pub(crate) timely: Option<(TcpListener, String)>,
     pub(crate) outbox: OutboxConfig,
 }
 
@@ -98,10 +104,14 @@ enum Event {
 ///
 /// Returns an error if the coordinator is gone, or if the thread does not start.
 pub(crate) fn spawn(
-    config: GroupConfig,
+    mut config: GroupConfig,
     base: BaseNodes,
     cluster: ClusterClient,
 ) -> Result<(GroupHandle, JoinHandle<Result<(), GroupError>>), GroupError> {
+    let (mesh, timely_address) = match config.timely.take() {
+        Some((listener, address)) => (Some(Arc::new(Mesh::listen(listener)?)), address),
+        None => (None, String::new()),
+    };
     let (events, inbox) = flume::unbounded();
     // The authority sends its requests through the group thread. So only that thread holds
     // the cluster link, and the link closes when the thread returns.
@@ -120,8 +130,7 @@ pub(crate) fn spawn(
     let member = Member {
         group: config.group,
         workers: config.workers,
-        // Only a transport between processes connects the timely workers of many groups.
-        timely_address: String::new(),
+        timely_address,
         row_address: config.row_address.clone(),
         base: schemas,
     };
@@ -135,14 +144,15 @@ pub(crate) fn spawn(
     let runtime = Runtime {
         config,
         base,
-        cluster,
-        cluster_open: true,
+        mesh,
+        cluster: Some(cluster),
         inbox,
         events,
         dictionaries,
         authority,
         running: None,
         queued: None,
+        early: Vec::new(),
         commands: None,
         stopping: None,
     };
@@ -163,6 +173,8 @@ struct Start {
 /// A generation whose workers run.
 struct Running {
     generation: Generation,
+    /// The number of worker groups in the generation.
+    members: usize,
     stop: Arc<StopSignal>,
     rows: Arc<RowSender>,
     /// The reports of worker 0, until the workers stop.
@@ -179,8 +191,10 @@ enum Ready {
 struct Runtime {
     config: GroupConfig,
     base: BaseNodes,
-    cluster: ClusterClient,
-    cluster_open: bool,
+    /// The timely connections to other worker groups, if this group can have any.
+    mesh: Option<Arc<Mesh>>,
+    /// The cluster link, until it closes.
+    cluster: Option<ClusterClient>,
     inbox: Receiver<Event>,
     /// The sender of `inbox`, for the threads of generations.
     events: Sender<Event>,
@@ -189,6 +203,10 @@ struct Runtime {
     running: Option<Running>,
     /// A generation that starts when the workers of the last one stop.
     queued: Option<Start>,
+    /// The row links for a generation that has not started here yet. The coordinator tells a
+    /// view server about a generation when it tells the groups, so a row link can arrive
+    /// before the generation starts.
+    early: Vec<(RowHello, RowServer)>,
     /// The commands of the newest generation, which go to its workers.
     commands: Option<(Generation, Sender<Numbered>)>,
     /// The result of the group, after a stop. The thread returns it when the workers stop.
@@ -204,26 +222,20 @@ impl Runtime {
                 return result;
             }
             match self.select() {
-                Ready::Event(Event::Attach(hello, link)) => {
-                    // Without workers, the link closes, and the view server opens a new session.
-                    if let Some(running) = &self.running {
-                        running.rows.attach(hello, link);
-                    }
-                }
+                Ready::Event(Event::Attach(hello, link)) => self.attach(hello, link),
                 Ready::Event(Event::Ask(request)) => {
                     // After the link closes, the authority fails its requests itself.
-                    let _ = self.cluster.send(request);
+                    self.send(request);
                 }
                 Ready::Event(Event::Ended(result)) => self.ended(result),
                 Ready::Event(Event::Stop) => self.stop(Ok(())),
                 Ready::Cluster(Some(message)) => self.cluster(message),
                 Ready::Cluster(None) => {
-                    self.cluster_open = false;
-                    self.authority.close();
+                    self.close_cluster();
                     self.stop(Err(GroupError::Disconnected));
                 }
                 Ready::Report(Some(report)) => {
-                    let _ = self.cluster.send(FromGroup::Report(report));
+                    self.send(FromGroup::Report(report));
                 }
                 Ready::Report(None) => {
                     if let Some(running) = &mut self.running {
@@ -238,8 +250,8 @@ impl Runtime {
         let mut selector = Selector::new().recv(&self.inbox, |m| {
             Ready::Event(m.expect("the runtime holds a sender of its inbox"))
         });
-        if self.cluster_open {
-            selector = selector.recv(self.cluster.receiver(), |m| Ready::Cluster(m.ok()));
+        if let Some(cluster) = &self.cluster {
+            selector = selector.recv(cluster.receiver(), |m| Ready::Cluster(m.ok()));
         }
         if let Some(reports) = self.running.as_ref().and_then(|r| r.reports.as_ref()) {
             selector = selector.recv(reports, |m| Ready::Report(m.ok()));
@@ -269,6 +281,8 @@ impl Runtime {
                 }
             }
             ToGroup::Stop { generation } => {
+                self.early
+                    .retain(|(hello, _)| hello.generation > generation);
                 if self
                     .commands
                     .as_ref()
@@ -303,21 +317,57 @@ impl Runtime {
         }
     }
 
+    /// Gives a row link to the workers of its generation. A link for a later generation waits
+    /// until that generation starts. A link for an earlier generation closes, and the view
+    /// server opens a new session.
+    fn attach(&mut self, hello: RowHello, link: RowServer) {
+        match &self.running {
+            Some(running) if running.generation == hello.generation => {
+                running.rows.attach(hello, link);
+            }
+            Some(running) if running.generation > hello.generation => {}
+            _ => self.early.push((hello, link)),
+        }
+    }
+
     fn start(&mut self, start: Start) {
+        let generation = start.generation;
         if let Err(e) = self.try_start(start) {
             self.stop(Err(e));
+        }
+        // The links of an earlier generation close, and the links of this one attach.
+        let early = std::mem::take(&mut self.early);
+        for (hello, link) in early {
+            if hello.generation >= generation {
+                self.attach(hello, link);
+            }
         }
     }
 
     fn try_start(&mut self, start: Start) -> Result<(), GroupError> {
-        let [member] = &start.members[..] else {
-            return Err(GroupError::Members(start.members.len()));
-        };
-        let workers = member.workers;
+        let members = &start.members;
+        let place = members
+            .iter()
+            .position(|m| m.group == self.config.group)
+            .ok_or_else(|| GroupError::Generation("the group is not a member".into()))?;
+        let workers = members[place].workers;
+        if members.iter().any(|m| m.workers != workers) {
+            return Err(GroupError::Generation(
+                "the worker groups have different numbers of workers".into(),
+            ));
+        }
+        if members.len() > 1 && self.mesh.is_none() {
+            return Err(GroupError::Generation(format!(
+                "the generation has {} worker groups, and this group has no timely listener",
+                members.len()
+            )));
+        }
+        // Timely numbers the workers of the groups one group after another.
+        let first = place * workers;
         let rows = Arc::new(RowSender::spawn(
             RowSenderConfig {
                 generation: start.generation,
-                workers: 0..workers,
+                workers: first..first + workers,
                 outbox: self.config.outbox,
             },
             Arc::clone(&self.dictionaries),
@@ -325,6 +375,10 @@ impl Runtime {
         let (reports, reports_rx) = flume::unbounded();
         let stop = Arc::new(StopSignal::new());
         let workers_run = Workers {
+            generation: start.generation,
+            place,
+            addresses: members.iter().map(|m| m.timely_address.clone()).collect(),
+            mesh: self.mesh.clone(),
             workers,
             tick: start.tick,
             link: Mutex::new(Some(ControlLink {
@@ -346,6 +400,7 @@ impl Runtime {
         tracing::info!(generation = %start.generation, workers, "the workers of a generation start");
         self.running = Some(Running {
             generation: start.generation,
+            members: members.len(),
             stop,
             rows,
             reports: Some(reports_rx),
@@ -359,7 +414,7 @@ impl Runtime {
             return;
         };
         for report in running.reports.iter().flat_map(Receiver::try_iter) {
-            let _ = self.cluster.send(FromGroup::Report(report));
+            self.send(FromGroup::Report(report));
         }
         // The workers are gone, so this is the last handle of the row sender.
         match Arc::try_unwrap(running.rows) {
@@ -368,6 +423,20 @@ impl Runtime {
         }
         tracing::info!(generation = %running.generation, "the workers of a generation stopped");
         match result {
+            // The workers of a generation of many groups panic when they lose a connection to
+            // another group. That ends the generation, not the group.
+            Err(GroupError::Panic(reason)) if running.members > 1 && lost_peer(&reason) => {
+                tracing::warn!(generation = %running.generation, %reason, "the workers lost another worker group");
+                if !running.stop.is_stopped() {
+                    self.send(FromGroup::Ended {
+                        generation: running.generation,
+                        reason,
+                    });
+                }
+                if let Some(start) = self.queued.take() {
+                    self.start(start);
+                }
+            }
             Err(e) => self.stop(Err(e)),
             Ok(()) => {
                 if let Some(start) = self.queued.take() {
@@ -377,10 +446,29 @@ impl Runtime {
         }
     }
 
+    /// Sends a message on the cluster link, if it is open. A closed link comes back from
+    /// `select`, so a failed send needs no action.
+    fn send(&self, message: FromGroup) {
+        if let Some(cluster) = &self.cluster {
+            let _ = cluster.send(message);
+        }
+    }
+
+    /// Closes the cluster link. The authority fails its requests from now on.
+    fn close_cluster(&mut self) {
+        self.cluster = None;
+        self.authority.close();
+    }
+
     /// Stops the group with `result`. The first result stays.
     fn stop(&mut self, result: Result<(), GroupError>) {
         if self.stopping.is_none() {
             self.stopping = Some(result);
+        }
+        // The workers of many groups stop together. So the group leaves the cluster first,
+        // and the coordinator stops the generation in every group.
+        if self.running.as_ref().is_some_and(|r| r.members > 1) {
+            self.close_cluster();
         }
         self.queued = None;
         self.commands = None;
@@ -390,8 +478,21 @@ impl Runtime {
     }
 }
 
+/// Returns true if a panic of timely comes from a lost connection to another process. Timely
+/// panics with "timely communication error:" in the thread of the connection, and then its
+/// workers panic on the poisoned queues.
+fn lost_peer(reason: &str) -> bool {
+    reason.contains("timely communication error") || reason.contains("MergeQueue poisoned")
+}
+
 /// What the workers of one generation need.
 struct Workers {
+    generation: Generation,
+    /// The place of this group in the members of the generation.
+    place: usize,
+    /// The timely address of each member.
+    addresses: Vec<String>,
+    mesh: Option<Arc<Mesh>>,
     workers: usize,
     tick: Duration,
     /// The cluster link of worker 0, which it takes when it starts.
@@ -406,8 +507,40 @@ impl Workers {
     /// Runs the timely workers until they stop, and returns the first error.
     fn run(self) -> Result<(), GroupError> {
         let workers = self.workers;
-        let guards = diff_table_compute::timely::execute(
-            diff_table_compute::timely::Config::process(workers),
+        let sockets: Sockets = match &self.mesh {
+            Some(mesh) if self.addresses.len() > 1 => {
+                let connected = mesh
+                    .connect(self.generation, self.place, &self.addresses, &self.stop)
+                    .map_err(GroupError::Spawn)?;
+                let Some(sockets) = connected else {
+                    // The generation stopped before every group connected.
+                    return Ok(());
+                };
+                tracing::debug!(generation = %self.generation, place = self.place, "the timely connections are open");
+                sockets
+            }
+            _ => vec![None],
+        };
+        // One group is a cluster of one: it takes the same path, with no sockets.
+        let hooks = timely::communication::Hooks::default();
+        let process = timely::communication::allocator::ProcessBuilder::new_typed_vector(
+            workers,
+            hooks.refill.clone(),
+            hooks.spill.clone(),
+        );
+        let (builders, guard) =
+            timely::communication::allocator::zero_copy::initialize::initialize_networking_from_sockets(
+                process, sockets, self.place, workers, hooks,
+            )
+            .map_err(GroupError::Spawn)?;
+        let builders = builders
+            .into_iter()
+            .map(timely::communication::AllocatorBuilder::Tcp)
+            .collect();
+        let guards = timely::execute::execute_from(
+            builders,
+            Box::new(guard),
+            timely::WorkerConfig::default(),
             move |worker| {
                 let link = (worker.index() == 0).then(|| {
                     self.link
@@ -546,3 +679,6 @@ impl DictionaryAuthority for Authority {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

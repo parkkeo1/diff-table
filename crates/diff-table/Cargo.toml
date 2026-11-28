@@ -28,6 +28,7 @@ arrow-array = { workspace = true }
 arrow-cast = { workspace = true }
 arrow-ipc = { workspace = true }
 proptest = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

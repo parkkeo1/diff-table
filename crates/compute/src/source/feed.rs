@@ -18,6 +18,9 @@
 //! lock of the partition. So it takes one lock for each partition and tick, not one for each
 //! record, and the records reach the upserter with no copy.
 //!
+//! A feed does not keep a record after a worker reads it. So it cannot replay its records: a
+//! new generation starts with no rows, and only the records that come after it reach it.
+//!
 //! # Example
 //!
 //! ```

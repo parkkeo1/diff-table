@@ -153,11 +153,19 @@ fn a_generation_starts_when_every_worker_group_joins() {
         c.join(member(2, 1)),
         Err(JoinError::OutOfRange { .. })
     ));
-    let mut other = member(0, 1);
+    let mut other = member(0, 3);
     other.base.clear();
     assert_eq!(c.join(other), Err(JoinError::Base(GroupId::new(0))));
+    assert!(matches!(
+        c.join(member(0, 1)),
+        Err(JoinError::Workers {
+            workers: 1,
+            expected: 3,
+            ..
+        })
+    ));
 
-    c.join(member(0, 1)).expect("joins");
+    c.join(member(0, 3)).expect("joins");
     let out = c.take_outputs();
     let starts: Vec<GroupId> = out
         .iter()
@@ -773,4 +781,50 @@ fn a_plan_that_only_reads_a_node_is_that_node() {
         read(&mut c, "orders", Some("copy")).as_slice(),
         [ControlEvent::Rejected { .. }]
     ));
+}
+
+#[test]
+fn a_generation_that_lost_its_workers_starts_again() {
+    let mut c = started();
+    let session = open(&mut c);
+    // A report of an older generation changes nothing.
+    c.from_group(
+        GroupId::new(1),
+        FromGroup::Ended {
+            generation: Generation::new(5),
+            reason: "old".into(),
+        },
+    );
+    assert!(c.take_outputs().is_empty());
+    c.from_group(
+        GroupId::new(1),
+        FromGroup::Ended {
+            generation: Generation::new(0),
+            reason: "a peer is gone".into(),
+        },
+    );
+    let out = c.take_outputs();
+    let stops = out
+        .iter()
+        .filter(|o| matches!(o, Output::Group(_, ToGroup::Stop { .. })))
+        .count();
+    let starts = out
+        .iter()
+        .filter(|o| {
+            matches!(
+                o,
+                Output::Group(_, ToGroup::Start { generation, .. }) if *generation == Generation::new(1)
+            )
+        })
+        .count();
+    assert_eq!(
+        (stops, starts),
+        (2, 2),
+        "every group stops and starts again"
+    );
+    assert!(out.contains(&Output::EndSession(
+        session,
+        "the workers of worker group 1 stopped: a peer is gone".into()
+    )));
+    assert_eq!(c.generation(), Some(Generation::new(1)));
 }

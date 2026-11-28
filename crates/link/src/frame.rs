@@ -26,25 +26,45 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The size of the length at the start of each frame.
 const LEN: usize = 4;
 
+/// The kind of link that a connection carries. The end that connects names it in its hello,
+/// so one listener can accept more than one kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LinkKind {
+    /// A control link, from a view server to the coordinator.
+    Control,
+    /// A cluster link, from a worker group to the coordinator.
+    Cluster,
+    /// A row link, from a view server to a worker group.
+    Rows,
+}
+
 /// The first frame in each direction of a connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     magic: [u8; 4],
     version: u32,
+    link: LinkKind,
     build: String,
 }
 
 impl Hello {
-    /// Creates the hello of a process with the build `build`. The build names the exact code of
-    /// the process, such as its version and its commit. Every process of a cluster must have the
-    /// same build.
+    /// Creates the hello of a process with the build `build`, for a link of the kind `link`.
+    /// The build names the exact code of the process, such as its version and its commit.
+    /// Every process of a cluster must have the same build.
     #[must_use]
-    pub fn new(build: impl Into<String>) -> Self {
+    pub fn new(link: LinkKind, build: impl Into<String>) -> Self {
         Self {
             magic: MAGIC,
             version: PROTOCOL_VERSION,
+            link,
             build: build.into(),
         }
+    }
+
+    /// Returns the kind of link.
+    #[must_use]
+    pub fn link(&self) -> LinkKind {
+        self.link
     }
 
     /// Returns the build of the process.
@@ -335,7 +355,7 @@ mod tests {
 
     #[test]
     fn messages_round_trip_through_frames() {
-        round_trip(&Hello::new("1.0.0+abc"));
+        round_trip(&Hello::new(LinkKind::Control, "1.0.0+abc"));
         round_trip(&ControlRequest::Define {
             request: RequestId::new(3),
             plan: Plan::new("v", source("orders")),
@@ -386,7 +406,7 @@ mod tests {
     #[test]
     fn large_frames_and_bad_bytes_are_errors() {
         let mut out = vec![1, 2];
-        let big = Hello::new("x".repeat(100));
+        let big = Hello::new(LinkKind::Control, "x".repeat(100));
         assert!(matches!(
             write_frame(&mut out, &big, 10),
             Err(FrameError::TooLarge { max: 10, .. })
@@ -417,16 +437,19 @@ mod tests {
 
     #[test]
     fn the_handshake_rejects_other_builds() {
-        let ours = Hello::new("1.0.0+abc");
-        assert_eq!(ours.check(&Hello::new("1.0.0+abc")), Ok(()));
+        let ours = Hello::new(LinkKind::Control, "1.0.0+abc");
+        assert_eq!(
+            ours.check(&Hello::new(LinkKind::Control, "1.0.0+abc")),
+            Ok(())
+        );
         let err = ours
-            .check(&Hello::new("1.0.0+def"))
+            .check(&Hello::new(LinkKind::Control, "1.0.0+def"))
             .expect_err("another build");
         assert_eq!(
             err.to_string(),
             "this process has protocol 1 build 1.0.0+abc, but the other end has protocol 1 build 1.0.0+def"
         );
-        let mut alien = Hello::new("1.0.0+abc");
+        let mut alien = Hello::new(LinkKind::Control, "1.0.0+abc");
         alien.magic = *b"HTTP";
         assert_eq!(ours.check(&alien), Err(HandshakeError::Protocol));
     }

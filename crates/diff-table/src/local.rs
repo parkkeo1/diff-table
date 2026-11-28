@@ -12,17 +12,13 @@ use diff_table_link::channel::{self, ControlClient, RowClient};
 use diff_table_link::{GroupId, OutboxConfig, RowHello};
 use flume::Sender;
 
-use crate::role::Connect;
 use crate::role::coordinator::{self, Accept};
 use crate::role::group::{self, GroupConfig, GroupError, GroupHandle};
 use crate::role::view::{self, Clients, LocalClient, ViewHandle};
+use crate::role::{Connect, ROW_LINK_CAPACITY};
 
 /// The row address of the worker group of a local cluster.
 const ROW_ADDRESS: &str = "local";
-
-/// The number of row messages that wait on a row link before the worker group's outbox holds
-/// them.
-const ROW_LINK_CAPACITY: usize = 64;
 
 /// The settings of a [`LocalCluster`].
 #[derive(Debug, Clone)]
@@ -43,7 +39,7 @@ impl Default for LocalConfig {
     }
 }
 
-/// Why a [`LocalCluster`] did not start.
+/// Why a [`LocalCluster`] or a role in [`net`](crate::net) did not start.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartError {
@@ -56,6 +52,9 @@ pub enum StartError {
     /// A thread did not start.
     #[error("a thread did not start")]
     Spawn(#[from] io::Error),
+    /// A link to another process did not open.
+    #[error("a link to another process did not open")]
+    Connect(#[from] diff_table_link::tcp::TcpError),
 }
 
 /// A cluster with all its roles in this process: a coordinator, one worker group, and one
@@ -131,6 +130,7 @@ impl LocalCluster {
                 group: GroupId::new(0),
                 workers: config.workers,
                 row_address: ROW_ADDRESS.into(),
+                timely: None,
                 outbox: OutboxConfig::default(),
             },
             base,
@@ -210,7 +210,7 @@ impl Drop for LocalCluster {
     }
 }
 
-fn join<T>(thread: JoinHandle<T>) -> T {
+pub(crate) fn join<T>(thread: JoinHandle<T>) -> T {
     thread
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

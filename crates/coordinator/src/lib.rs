@@ -117,6 +117,19 @@ pub enum JoinError {
     /// The worker group has no timely workers.
     #[error("worker group {0} has no workers")]
     NoWorkers(GroupId),
+    /// The worker group has another number of workers than the groups that joined before.
+    /// Timely needs the same number of workers in each process.
+    #[error(
+        "worker group {group} has {workers} workers, but the cluster has {expected} in each group"
+    )]
+    Workers {
+        /// The ID of the worker group.
+        group: GroupId,
+        /// Its number of workers.
+        workers: usize,
+        /// The number of workers of the other groups.
+        expected: usize,
+    },
 }
 
 /// A message that the coordinator wants to send.
@@ -371,6 +384,15 @@ impl Coordinator {
         if member.workers == 0 {
             return Err(JoinError::NoWorkers(group));
         }
+        if let Some(other) = self.members.values().next()
+            && other.workers != member.workers
+        {
+            return Err(JoinError::Workers {
+                group,
+                workers: member.workers,
+                expected: other.workers,
+            });
+        }
         self.members.insert(group, member);
         if self.members.len() == self.config.groups {
             self.start();
@@ -414,6 +436,16 @@ impl Coordinator {
             } => {
                 let text = self.dictionaries.get(dictionary).and_then(|d| d.known(id));
                 self.send_group(group, ToGroup::LookedUp { request, text });
+            }
+            FromGroup::Ended { generation, reason } => {
+                if self.generation == Some(generation) {
+                    self.end_generation(&format!(
+                        "the workers of worker group {group} stopped: {reason}"
+                    ));
+                    if self.members.len() == self.config.groups {
+                        self.start();
+                    }
+                }
             }
         }
     }

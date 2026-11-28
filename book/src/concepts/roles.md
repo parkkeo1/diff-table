@@ -22,6 +22,8 @@ A **cluster** is one coordinator, its worker groups, and the view servers that c
 
 A single process that runs all three roles is a cluster of one. It uses the same code as a cluster of many processes. Only the links between the roles change: they are channels in one process, and TCP connections between processes.
 
+`LocalCluster` runs a cluster of one. The module `diff_table::net` has a type for each role on TCP: `CoordinatorServer`, `WorkerGroup`, and `ViewServer`. An application can run each one in a process of its own, or several in one process. Your application binds each listener, so it picks the interfaces and the ports. It also gives each role the address where the other processes reach it.
+
 ```text
             coordinator
            /     |     \

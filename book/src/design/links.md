@@ -115,7 +115,9 @@ Every process of a cluster runs the same build. So the transport does not need a
 
 **Frames.** A TCP connection carries frames. Each frame starts with its length, as a 4-byte little-endian integer, and then its bytes. The receiver reads a whole frame before it decodes it.
 
-**The handshake.** The first frame in each direction names the protocol, its version, and the build of the process. If the two ends do not match, both ends close the connection with an error that names the two builds.
+**The handshake.** The first frame in each direction names the protocol, its version, the build of the process, and the kind of link. A process listens for several kinds of link on one address, so the kind tells it which role gets the connection. If the protocols or the builds do not match, both ends close the connection with an error that names the two builds.
+
+**Threads.** Each end of a TCP link has two threads. A reader thread decodes the frames and sends each message on a channel. A writer thread takes the messages from a channel and encodes them. When several messages wait, the writer puts them into one write of up to 1 MiB. When either end closes, the transport shuts the connection down, and the receiver at the other end closes.
 
 **Messages.** postcard encodes every message except rows. postcard is compact, it is fast, and it uses serde, so the message types need only `Serialize` and `Deserialize`.
 
@@ -128,3 +130,18 @@ Every process of a cluster runs the same build. So the transport does not need a
 5. The data: all the keys and rows, one after another.
 
 Keys and rows are already bytes in the [row format](../overview/data-model.md), so a worker encodes a batch with copies only. The receiver keeps the frame as one buffer, and it reads each key and row as a slice of that buffer. So it allocates nothing for each row. The fixed widths of the times, diffs, and offsets let a reader find change *i* without a walk over the changes before it.
+
+## The timely connections
+
+The workers of all the worker groups form one timely computation, so they also need connections to each other. Timely can open these connections itself. But it binds a new listener for each computation, it waits for a missing process forever, and it cannot tell one computation from the next. So the worker groups open the connections themselves, and they give timely the sockets.
+
+Each worker group listens on its **timely address** for as long as it runs, and it sends the address to the coordinator when it joins. The coordinator puts the members of a generation in a list. For each generation, these things happen:
+
+1. Group *i* in the list connects to each group before it, and it accepts a connection from each group after it.
+2. Each connection starts with a header that names the generation and the place of the group in the list.
+3. A connection for an earlier generation closes. A connection for a later generation waits until its group starts that generation.
+4. When a group has a connection to every other group, it starts its workers on those sockets.
+
+Every worker group has the same number of workers. So the workers of group *i* are the timely workers from *i* × *w* to (*i* + 1) × *w* − 1, where *w* is the number of workers in each group.
+
+If a worker group stops or loses its network, timely in the other groups cannot go on. Their workers stop with an error, and each group tells the coordinator that its workers stopped. The coordinator ends the generation, and it starts the next one when every group is a member again.

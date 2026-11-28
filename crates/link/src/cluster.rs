@@ -39,6 +39,15 @@ pub enum FromGroup {
         /// The ID.
         id: u32,
     },
+    /// The workers of a generation stopped before the coordinator stopped them, because they
+    /// lost a connection to another worker group. The coordinator ends the generation and
+    /// starts a new one.
+    Ended {
+        /// The generation.
+        generation: Generation,
+        /// Why the workers stopped.
+        reason: String,
+    },
 }
 
 /// What a worker group tells the coordinator when it joins.

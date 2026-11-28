@@ -1,5 +1,6 @@
-//! The oracle test. A client of a local cluster opens viewports on four views of the orders,
-//! and random ticks of upserts and deletes change the orders.
+//! The oracle test. A client opens viewports on four views of the orders, and random ticks of
+//! upserts and deletes change the orders. It runs on a local cluster, and on a cluster of two
+//! worker groups on TCP.
 //!
 //! - The viewport on the orders must reach the orders that the test wrote, after each tick.
 //! - After every update, every other viewport must hold the rows that plain Rust computes
@@ -89,8 +90,7 @@ fn check(c: &Client) {
     }
 }
 
-fn run(ticks: &[Vec<(i64, Option<Order>)>]) {
-    let mut h = Harness::start(2);
+fn run(mut h: Harness, ticks: &[Vec<(i64, Option<Order>)>]) {
     let views = [
         Plan::new("orders", source("orders")),
         Plan::new(
@@ -157,6 +157,18 @@ proptest! {
     fn every_update_agrees_with_the_orders(
         ticks in proptest::collection::vec(proptest::collection::vec(op(), 0..8), 1..8),
     ) {
-        run(&ticks);
+        run(Harness::start(2), &ticks);
+    }
+}
+
+proptest! {
+    // Each case starts a cluster of many processes, so this test runs fewer cases.
+    #![proptest_config(ProptestConfig::with_cases(4))]
+
+    #[test]
+    fn every_update_agrees_with_the_orders_on_tcp(
+        ticks in proptest::collection::vec(proptest::collection::vec(op(), 0..8), 1..8),
+    ) {
+        run(Harness::tcp(2, 2), &ticks);
     }
 }

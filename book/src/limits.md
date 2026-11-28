@@ -5,7 +5,7 @@ This chapter lists what the first version of diff-table does not do, and what we
 ## Faults
 
 - **The coordinator is a single point of failure.** Each cluster has one coordinator. While it is down, the cluster cannot add views or start sessions, and worker groups cannot add new strings to dictionaries.
-- **A lost worker group restarts the cluster.** A timely computation cannot lose a worker, so a lost worker group ends the generation. The next generation reads all its rows again from its sources, and every client gets new snapshots. To tolerate lost workers later, we can run replica clusters that read the same sources, so that a view server moves to a healthy replica. Sources that can replay their data also make a new generation faster.
+- **A lost worker group restarts the cluster.** A timely computation cannot lose a worker, so a lost worker group ends the generation. The next generation reads all its rows again from its sources, and every client gets new snapshots. To tolerate lost workers later, we can run replica clusters that read the same sources, so that a view server moves to a healthy replica. Sources that can replay their data also make a new generation faster. A feed cannot replay, so a new generation sees only the records that come after it starts.
 
 ## Performance
 
@@ -25,4 +25,4 @@ This chapter lists what the first version of diff-table does not do, and what we
 - **No authentication.** The client API accepts every client. An application can add its own checks as middleware of axum and tower.
 - **Session IDs are not secrets.** A view server numbers its sessions in order, and a unary call names its session by that number. So a client can send requests for the session of another client.
 - **No TLS in the Rust client.** The client connects over plain HTTP. A proxy in front of the view server can add TLS for other clients.
-- **No encryption between processes.** The links between the processes of a cluster use plain TCP.
+- **No encryption between processes.** The links between the processes of a cluster, and the timely connections between worker groups, use plain TCP. Run a cluster on a private network.

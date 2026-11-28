@@ -12,7 +12,8 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## Decisions
 
-- **Internal links** are pairs of typed flume channels. Between processes, a transport connects them to TCP, with length-prefixed frames and a version handshake. Control messages use postcard, and rows use our own flat batch. All processes of a cluster run the same build.
+- **Internal links** are pairs of typed flume channels. Between processes, a transport on std threads connects them to TCP, with length-prefixed frames and a handshake that checks the build and names the kind of link. Control messages use postcard, and rows use our own flat batch. All processes of a cluster run the same build.
+- **Many processes.** `diff_table::net` has `CoordinatorServer`, `WorkerGroup`, and `ViewServer`. Worker groups open the timely connections themselves (a header names the generation and the place) and give timely the sockets, because timely's own setup binds again for each computation and waits forever. A lost peer ends the generation, and the coordinator starts a new one.
 - **The client protocol is ConnectRPC**, with the `connectrpc` crate mounted in axum. It applies only between clients and view servers. The build script of `diff-table-api` uses `connectrpc_build` with `.use_buf()`, so the Buf CLI must be on `PATH`, and CI installs it. We use no `buf generate` and no local protoc plugins. `bytes` fields are `bytes::Bytes`, so parts go to many clients with no copy.
 - **Plans have an internal form and a public form, and neither is JSON.** Internal links send the Rust IR with postcard. The protobuf plans in `diff-table-api` mirror the IR one to one, and a proptest round-trips random plans through protobuf bytes. The IR stays the source of truth: proto fields can be absent and enums open, so the server converts once at the edge. The Rust client builds plans with the IR builders. We do not use Substrait, because it cannot express parameters, bindings, or pages.
 - **Client API shape.** A session is one server-streaming call of events: snapshots, diffs, status, and errors. Viewports change through unary calls. Rows travel as Arrow IPC in `bytes` fields. The first event gives the address of the view server, so a load balancer needs no sticky routing.
@@ -22,7 +23,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Slow clients.** Each client session has a queue of 1,024 events (`CLIENT_QUEUE`). A client whose queue fills loses its session, and the server ends its stream with `unavailable`.
 - **The hub has one way to get a node:** a define. A plan that only reads a node by its name is that node. A new compute session defines every node again, and a node whose schema changed fails.
 - **Cluster IDs.** A view server picks its own binding IDs and export IDs below 2^32. The coordinator puts the session in the high 32 bits. Row messages carry the export ID, so a view server drops the rows of an old subscription.
-- **Failures.** A broken row link ends the compute session, and the view server opens a new one with new snapshots. A lost worker group ends the generation.
+- **Failures.** A broken row link ends the compute session, and the view server opens a new one with new snapshots. A lost worker group ends the generation. A worker group holds a row link that arrives before its generation starts, because the coordinator tells the groups and the view servers at the same time.
 - **Not yet:** quotas, admission control, auth, and isolation of slow views. The book lists them as known limits.
 - **Observability.** Libraries use `tracing` and `metrics`. Applications install the subscriber and the exporters.
 - **Versions.** Every crate has `publish = false` until the implementation is complete. We pin `differential-dataflow = "=0.26.1"`, because our trace layout uses its internal traits.
@@ -34,8 +35,8 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 ## Open limits
 
 - **Step 14:** a store keeps its own copy of each row, so each changed row allocates once, and snapshots and diffs clone an `Arc` for each row. We measure this before we change it.
-- **Step 12:** one process runs one worker group, because the timely workers of many groups need TCP. The TCP transport implements `Connect`, which opens the links of a view server.
-- **Step 12:** the TCP transport copies each batch into its frame. Vectored writes can remove the copy.
+- **Step 14:** the TCP transport copies each batch into its frame. Vectored writes can remove the copy.
+- **A feed cannot replay.** A new generation sees only the records that come after it starts. Sources that replay (Kafka from an offset) do not have this limit.
 - **Step 14 measures these costs:**
   - A computed node allocates a key and a row for each output row, because `Rows` is a `VecCollection`. The fix is a flat container for row streams.
   - A join arranges its right table a second time, by a hash of the key, because a source's partition is not a function of the key.
@@ -52,7 +53,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 |---|---|---|
 | `diff-table-data` | Schema types, the row format, dictionaries | none |
 | `diff-table-plan` | The plan IR, the type checker, parameters, pruning | none |
-| `diff-table-link` | Messages of the three links, flat batches, frames, the outbox, and TCP behind the feature `tcp` | serde, tokio (`tcp`) |
+| `diff-table-link` | Messages of the three links, flat batches, frames, the outbox, and the TCP transport | serde, postcard |
 | `diff-table-compute` | Sources, the feed, the compiler, the node host, the row sender | timely, differential |
 | `diff-table-coordinator` | The coordinator state machine | none |
 | `diff-table-view` | The hub, bindings, stores, Arrow encoding | arrow |
@@ -67,7 +68,7 @@ Do the steps in order. Each step ports its tests and updates the book. Run the c
 
 - [x] 0–10. The workspace, CI, the book, `diff-table-data`, `diff-table-plan`, `diff-table-link`, `diff-table-compute`, `diff-table-coordinator`, `diff-table-view`, `LocalCluster` with the oracle test, and built-in dataflows.
 - [x] 11. **The client protocol.** The `.proto` files in `diff-table-api` with the plan round-trip test, the axum router in `diff-table-server`, and `diff-table-client`.
-- [ ] 12. **Many processes.** The TCP transport, the multi-process assembly, and the tests on loopback TCP.
+- [x] 12. **Many processes.** The TCP transport, `diff_table::net`, the timely mesh, and the tests on loopback TCP (the oracle runs there too). Fixed two old races that the TCP tests found: an early row link, and a viewport that moves in a tick that changed its old rows.
 - [ ] 13. **The apps.** The `orders` and `greeks` generator as a source kind, the demo with the TUI, the `diff-table` binary, and the TUI binary.
 - [ ] 14. **Benchmarks.** Port the suites, check the scale targets of the book, and measure the link formats.
 - [ ] 15. **Final audit.** Fresh subagents audit all code and tests against rust-skills, the API Guidelines, and our rules, and all prose against the writing rules of this project and of the user. The main agent checks each finding for false positives, and then we fix and audit again.

@@ -9,9 +9,9 @@
 //! | Row link | Worker group and view server | [`RowHello`], [`RowMessage`] |
 //!
 //! A link is a pair of typed channels, which [`channel`] makes. In one process, the messages
-//! move through the channels as values. Between processes, a transport connects the channels
-//! to a connection, and it sends each message in a frame (see [`frame`]). So the code of each
-//! role is the same in both cases.
+//! move through the channels as values. Between processes, the transport in [`tcp`] connects
+//! the channels to a connection, and it sends each message in a frame (see [`frame`]). So the
+//! code of each role is the same in both cases.
 //!
 //! A [`FlatBatch`] holds the changes of one row message in one buffer, and a receiver reads
 //! each key and row as a slice of it. An [`Outbox`] holds the messages of a row link while the
@@ -21,6 +21,7 @@
 
 pub mod channel;
 pub mod frame;
+pub mod tcp;
 
 mod batch;
 mod cluster;

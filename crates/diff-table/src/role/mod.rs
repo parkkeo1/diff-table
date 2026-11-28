@@ -12,9 +12,15 @@
 
 pub(crate) mod coordinator;
 pub(crate) mod group;
+pub(crate) mod listen;
+pub(crate) mod mesh;
 pub(crate) mod view;
 
 use std::io;
+
+/// The number of row messages that wait on a row link before the worker group's outbox holds
+/// them.
+pub(crate) const ROW_LINK_CAPACITY: usize = 64;
 
 use diff_table_link::RowHello;
 use diff_table_link::channel::{ControlClient, RowClient};

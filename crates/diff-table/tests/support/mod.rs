@@ -12,8 +12,13 @@ use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use arrow_ipc::reader::StreamReader;
 use diff_table::compute::base::{BaseNodes, BuiltinDataflow};
 use diff_table::compute::source::{Feed, FeedSource};
+use diff_table::coordinator::CoordinatorConfig;
 use diff_table::data::{Column, DataType, Dictionary, DictionaryId, Field, RowWriter, Schema};
+use diff_table::link::{GroupId, OutboxConfig};
 use diff_table::link::{NodeSchema, Time};
+use diff_table::net::{
+    CoordinatorServer, ViewServer, ViewServerConfig, WorkerGroup, WorkerGroupConfig,
+};
 use diff_table::plan::{Literal, Plan};
 use diff_table::view::{Change, ClientEvent, ClientRequest, NodeId, Rows, ViewportId};
 use diff_table::{LocalClient, LocalCluster, LocalConfig};
@@ -37,9 +42,37 @@ pub fn orders_schema() -> Schema {
 /// An order: its region, if it has one, and its size.
 pub type Order = (Option<&'static str>, i64);
 
-/// A local cluster with one source, `orders`, and one client.
+/// The roles of the cluster of a test.
+enum Cluster {
+    Local(LocalCluster),
+    /// The roles on loopback TCP, all in this process.
+    Tcp {
+        coordinator: CoordinatorServer,
+        groups: Vec<Option<WorkerGroup>>,
+        view: ViewServer,
+    },
+}
+
+/// The build of every role of a test cluster on TCP.
+const BUILD: &str = "test";
+
+/// The time between two ticks of a test cluster.
+const TICK: Duration = Duration::from_millis(2);
+
+fn listener() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").expect("a free port")
+}
+
+fn address(listener: &std::net::TcpListener) -> String {
+    listener.local_addr().expect("an address").to_string()
+}
+
+/// A cluster with one source, `orders`, and one client.
 pub struct Harness {
-    cluster: Option<LocalCluster>,
+    cluster: Option<Cluster>,
+    base: BaseNodes,
+    coordinator: String,
+    workers: usize,
     feed: Feed,
     regions: Arc<Dictionary>,
     pub client: Client,
@@ -53,30 +86,126 @@ impl Harness {
 
     /// Starts a cluster whose base nodes are the orders and then `dataflows`.
     pub fn with_dataflows(workers: usize, dataflows: Vec<Arc<dyn BuiltinDataflow>>) -> Self {
-        let source = Arc::new(FeedSource::new("orders", orders_schema()));
-        let feed = source.feed();
+        logs();
+        let (base, feed) = base(dataflows);
         let config = LocalConfig {
             workers,
-            tick: Duration::from_millis(2),
+            tick: TICK,
         };
-        let mut base = BaseNodes::new();
-        base.add_source(source).expect("a new name");
-        for dataflow in dataflows {
-            base.add_dataflow(dataflow).expect("a valid dataflow");
-        }
-        let cluster = LocalCluster::start(config, base).expect("the cluster starts");
+        let cluster = LocalCluster::start(config, base.clone()).expect("the cluster starts");
         let regions = cluster
             .dictionaries()
             .get(REGIONS)
             .expect("the source has it");
-        let mut client = Client::new(cluster.connect());
+        let client = Client::new(cluster.connect());
+        Self::ready(
+            Cluster::Local(cluster),
+            base,
+            String::new(),
+            workers,
+            feed,
+            regions,
+            client,
+        )
+    }
+
+    /// Starts a cluster on loopback TCP with `groups` worker groups of `workers` workers each,
+    /// and one view server.
+    pub fn tcp(groups: usize, workers: usize) -> Self {
+        logs();
+        let (base, feed) = base(Vec::new());
+        let listener = listener();
+        let coordinator_address = address(&listener);
+        let coordinator = CoordinatorServer::start(
+            listener,
+            CoordinatorConfig {
+                groups,
+                tick: TICK,
+                base: base.schemas(),
+            },
+            BUILD,
+        )
+        .expect("the coordinator starts");
+        let groups: Vec<Option<WorkerGroup>> = (0..groups)
+            .map(|g| Some(start_group(g, workers, &coordinator_address, base.clone())))
+            .collect();
+        let regions = groups[0]
+            .as_ref()
+            .expect("a group")
+            .dictionaries()
+            .get(REGIONS)
+            .expect("the source has it");
+        let view = ViewServer::start(ViewServerConfig {
+            name: "vs".into(),
+            coordinator: coordinator_address.clone(),
+            build: BUILD.into(),
+        })
+        .expect("the view server starts");
+        let client = Client::new(view.connect());
+        let cluster = Cluster::Tcp {
+            coordinator,
+            groups,
+            view,
+        };
+        Self::ready(
+            cluster,
+            base,
+            coordinator_address,
+            workers,
+            feed,
+            regions,
+            client,
+        )
+    }
+
+    fn ready(
+        cluster: Cluster,
+        base: BaseNodes,
+        coordinator: String,
+        workers: usize,
+        feed: Feed,
+        regions: Arc<Dictionary>,
+        mut client: Client,
+    ) -> Self {
         client.wait_live();
         Self {
             cluster: Some(cluster),
+            base,
+            coordinator,
+            workers,
             feed,
             regions,
             client,
         }
+    }
+
+    /// Opens another client session, and waits until it is live.
+    pub fn connect(&self) -> Client {
+        let inner = match self.cluster.as_ref().expect("the cluster runs") {
+            Cluster::Local(cluster) => cluster.connect(),
+            Cluster::Tcp { view, .. } => view.connect(),
+        };
+        let mut client = Client::new(inner);
+        client.wait_live();
+        client
+    }
+
+    /// Stops worker group `group` of a cluster on TCP.
+    pub fn stop_group(&mut self, group: usize) {
+        let Some(Cluster::Tcp { groups, .. }) = &mut self.cluster else {
+            panic!("a cluster on TCP");
+        };
+        let stopped = groups[group].take().expect("the group runs").stop();
+        stopped.expect("the group stops without an error");
+    }
+
+    /// Starts worker group `group` of a cluster on TCP again.
+    pub fn start_group(&mut self, group: usize) {
+        let group_ = start_group(group, self.workers, &self.coordinator, self.base.clone());
+        let Some(Cluster::Tcp { groups, .. }) = &mut self.cluster else {
+            panic!("a cluster on TCP");
+        };
+        groups[group] = Some(group_);
     }
 
     /// Writes the order `id`, or deletes it.
@@ -96,20 +225,67 @@ impl Harness {
         self.feed.push(&key, Some(w.finish()));
     }
 
-    /// Opens another client session, and waits until it is live.
-    pub fn connect(&self) -> Client {
-        let cluster = self.cluster.as_ref().expect("the cluster runs");
-        let mut client = Client::new(cluster.connect());
-        client.wait_live();
-        client
-    }
-
     /// Stops the cluster, and checks that it stopped without an error.
     pub fn stop(mut self) {
         let cluster = self.cluster.take().expect("the cluster runs");
         drop(self);
-        cluster.stop().expect("the cluster stops without an error");
+        match cluster {
+            Cluster::Local(cluster) => cluster.stop().expect("the cluster stops without an error"),
+            Cluster::Tcp {
+                coordinator,
+                groups,
+                view,
+            } => {
+                view.stop();
+                for group in groups.into_iter().flatten() {
+                    group.stop().expect("the group stops without an error");
+                }
+                coordinator.stop();
+            }
+        }
     }
+}
+
+/// Sends the logs of the roles to the output of the test, which cargo shows when a test fails.
+fn logs() {
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_max_level(tracing::Level::DEBUG)
+        .try_init();
+}
+
+/// The base nodes of a test cluster: the orders and then `dataflows`.
+fn base(dataflows: Vec<Arc<dyn BuiltinDataflow>>) -> (BaseNodes, Feed) {
+    let source = Arc::new(FeedSource::new("orders", orders_schema()));
+    let feed = source.feed();
+    let mut base = BaseNodes::new();
+    base.add_source(source).expect("a new name");
+    for dataflow in dataflows {
+        base.add_dataflow(dataflow).expect("a valid dataflow");
+    }
+    (base, feed)
+}
+
+/// Starts worker group `group` on loopback TCP. Groups in one process share the feed of the
+/// orders, and each worker reads its part of it.
+fn start_group(group: usize, workers: usize, coordinator: &str, base: BaseNodes) -> WorkerGroup {
+    let rows = listener();
+    let timely = listener();
+    WorkerGroup::start(
+        WorkerGroupConfig {
+            group: GroupId::new(u32::try_from(group).expect("a small number")),
+            workers,
+            coordinator: coordinator.into(),
+            row_address: address(&rows),
+            rows,
+            timely_address: address(&timely),
+            timely,
+            build: BUILD.into(),
+            outbox: OutboxConfig::default(),
+        },
+        base,
+    )
+    .expect("the worker group starts")
 }
 
 /// The rows that a client shows in one viewport.
@@ -166,6 +342,8 @@ impl Client {
             .recv_timeout(TIMEOUT)
             .expect("an event comes in time");
         match &event {
+            // A new compute session starts its times again.
+            ClientEvent::Status { .. } => self.time = 0,
             ClientEvent::Update { time, viewports } => {
                 assert!(*time >= self.time, "the time of updates does not go back");
                 self.time = *time;
@@ -184,7 +362,8 @@ impl Client {
                             for key in remove.iter() {
                                 assert!(
                                     viewport.rows.remove(key).is_some(),
-                                    "a removed key exists"
+                                    "a removed key exists: viewport {} at time {time}",
+                                    update.viewport
                                 );
                             }
                             insert(&mut viewport.rows, upsert);

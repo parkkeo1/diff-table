@@ -292,8 +292,12 @@ impl<C: Connect> Runtime<C> {
         };
         let mut rows = Vec::with_capacity(groups.len());
         for g in &groups {
+            tracing::debug!(group = %g.group, address = %g.address, "the view server opens a row link");
             match self.connect.rows(&g.address, hello) {
-                Ok(link) => rows.push((g.group, link)),
+                Ok(link) => {
+                    tracing::debug!(group = %g.group, "the row link is open");
+                    rows.push((g.group, link));
+                }
                 Err(error) => {
                     tracing::warn!(group = %g.group, %error, "the view server cannot open a row link");
                     self.lost(true);
