@@ -67,7 +67,7 @@ On the other end, the `client` feature connects over HTTP. A program that is onl
 
 ```toml
 [dependencies]
-diff-table = { git = "https://github.com/parkkeo1/diff-table", default-features = false, features = ["client"] }
+diff-table = { version = "0.1", default-features = false, features = ["client"] }
 ```
 
 The `connect` function in `diff_table::client` returns a `Client` that sends requests and an `Events` stream, which we can use from different tasks. This loop defines a view, opens a viewport once the answer arrives, and then reads its rows:

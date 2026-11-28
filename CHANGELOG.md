@@ -4,7 +4,7 @@ All notable changes to diff-table are in this file. The format follows [Keep a C
 diff-table follows [Semantic Versioning]. Before 1.0, a change that breaks the API raises the
 minor version.
 
-## Unreleased
+## 0.1.0 - 2026-11-28
 
 The first release.
 

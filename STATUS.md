@@ -1,6 +1,6 @@
 # Status
 
-diff-table is the production form of the research prototype in `~/code/diff-data`. Steps 0–15 are done: every crate is ported, the apps and benchmarks run, and three audit passes are fixed. The book in `book/` describes the design, so this file keeps only what the book and the code don't.
+diff-table is the production form of the research prototype in `~/code/diff-data`. Steps 0–15 are done, and 0.1.0 is on crates.io (tag `v0.1.0`). Publish only with the user's approval. The book in `book/` describes the design, so this file keeps only what the book and the code don't.
 
 ## Goals
 
@@ -34,7 +34,6 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## Next Steps
 
-1. Publish 0.1.0 once the user approves, then point the README and the Quick Start at `diff-table = "0.1"`.
-2. Decide the open questions, starting with the durable source cache.
-3. Profile memory during updates, and try compaction or merge effort.
-4. Add append-only sources with a retention policy, and general joins.
+1. Decide the open questions, starting with the durable source cache.
+2. Profile memory during updates, and try compaction or merge effort.
+3. Add append-only sources with a retention policy, and general joins.

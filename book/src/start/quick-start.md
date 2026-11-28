@@ -4,11 +4,11 @@ In this chapter, we'll build a small program that runs a cluster in one process,
 
 ## Setup
 
-diff-table isn't on crates.io yet, so we add it as a git dependency:
+First, we add diff-table to `Cargo.toml`:
 
 ```toml
 [dependencies]
-diff-table = { git = "https://github.com/parkkeo1/diff-table" }
+diff-table = "0.1"
 ```
 
 The default features have everything a cluster needs. The `server` and `client` features add the client protocol over HTTP, which [Clients](../guide/clients.md) covers.

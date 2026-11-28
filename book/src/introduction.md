@@ -41,7 +41,7 @@ The book has five parts. You don't need to read them in order.
 - **Reference** has the client protocol, the links between processes, types, scale targets, and limits.
 - The [FAQ](./faq.md) and the [Glossary](./glossary.md) are at the end.
 
-For every type and function, run `cargo doc --open` in the repository.
+For every type and function, see the API reference on [docs.rs](https://docs.rs/diff-table).
 
 [timely dataflow]: https://github.com/TimelyDataflow/timely-dataflow
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow

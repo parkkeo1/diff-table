@@ -6,7 +6,7 @@ diff-table lets you define views over fast-changing data, with filters, joins, a
 
 Each view is updated by just what changed, and all the clients watching it share that work. That makes diff-table a good fit for dashboards and UIs where many people watch the same live data.
 
-diff-table is still under development, and it isn't on crates.io yet.
+diff-table is still under development, so expect breaking changes between minor versions before 1.0.
 
 ## Getting Started
 
@@ -16,18 +16,18 @@ The demo runs a simulated options market with a dashboard in your terminal. Pres
 cargo run --release -p diff-table-demo --bin diff-table-demo
 ```
 
-To use diff-table in a project, add it as a git dependency and follow the [Quick Start][quick-start]:
+To use diff-table in a project, add it to your `Cargo.toml` and follow the [Quick Start][quick-start]:
 
 ```toml
 [dependencies]
-diff-table = { git = "https://github.com/parkkeo1/diff-table" }
+diff-table = "0.1"
 ```
 
 The default `cluster` feature runs a cluster. The `server` and `client` features add the client protocol over HTTP, and `client` alone builds without the cluster.
 
 ## Documentation
 
-The [book] covers how to use diff-table and how it works. To build it locally, run `cargo install mdbook mdbook-mermaid`, then `mdbook serve book --open`. For the API, run `cargo doc --open`.
+The [book] covers how to use diff-table and how it works. To build it locally, run `cargo install mdbook mdbook-mermaid`, then `mdbook serve book --open`. The API reference is on [docs.rs](https://docs.rs/diff-table).
 
 ## Development
 
