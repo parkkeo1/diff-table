@@ -1,6 +1,8 @@
 # Introduction
 
-diff-table is a library for building applications that serve live, ticking tables as incremental views. Built on top of [timely] and [differential dataflow], it lets clients add views on the fly and watch them update live. Views are written as [Polars]-style plans with filters, aggregations, joins, and sorts. Views can build on other views, forming a graph that timely dataflow spreads across workers and processes. Viewers with different filters or page ranges share one view's computation, and each client receives a view as a snapshot, then a stream of diffs.
+diff-table is a library for building applications that serve live, ticking tables as incremental views.
+
+Built on top of [timely] and [differential dataflow], it lets clients add views on the fly and watch them update live. Views are written as [Polars]-style plans with filters, aggregations, joins, and sorts. Views can build on other views, forming a graph that timely dataflow spreads across workers and processes. Viewers with different filters or page ranges share one view's computation, and each client receives a view as a snapshot, then a stream of diffs.
 
 ## Motivation
 
