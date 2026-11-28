@@ -16,7 +16,8 @@ service ViewService {
   // Lists the catalog. The answer is a `Catalog` event.
   rpc List(ListRequest) returns (ListResponse);
   // Defines a node from a plan. The answer is a `Defined` or an `Error` event. While the
-  // last `Status` event is not live, the answer waits.
+  // last `Status` event is not live, the answer waits. A new name for a node that the view
+  // server already has fails at once instead.
   rpc Define(DefineRequest) returns (DefineResponse);
   // Releases a node that the session defined.
   rpc Release(ReleaseRequest) returns (ReleaseResponse);
