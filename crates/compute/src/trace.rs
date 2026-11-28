@@ -16,8 +16,13 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use differential_dataflow::batcher::merge::MergeBatcher;
+use differential_dataflow::batcher::merge::chunker::ContainerChunker;
+use differential_dataflow::batcher::merge::vec::VecMerger;
 use differential_dataflow::batcher::{Batcher, Extract};
+use differential_dataflow::collection::VecCollection;
 use differential_dataflow::operators::arrange::TraceAgent;
+use differential_dataflow::operators::arrange::arrangement::{Arranged, arrange_core};
 use differential_dataflow::trace::Builder;
 use differential_dataflow::trace::implementations::ord_neu::{
     BuilderInput, OrdValBatch, OrdValBuilder,
@@ -25,6 +30,7 @@ use differential_dataflow::trace::implementations::ord_neu::{
 use differential_dataflow::trace::implementations::spine_fueled::Spine;
 use differential_dataflow::trace::implementations::{BatchContainer, OffsetList};
 use timely::container::{Accountable, DrainContainer, PushInto};
+use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::Antichain;
 use timely::progress::frontier::AntichainRef;
 
@@ -45,6 +51,31 @@ pub type RowBatch = OrdValBatch<RowLayout>;
 pub type RowSpine = Spine<Rc<RowBatch>>;
 /// A handle to an arrangement of rows by key.
 pub type RowTrace = TraceAgent<RowSpine>;
+
+/// Changes to rows by key, as differential collections: `((key, row), time, diff)`. Compiled
+/// views make these, and [`arrange_rows`] keeps them in a trace.
+pub type Rows<'s> = VecCollection<'s, Time, (Vec<u8>, Row), Diff>;
+
+/// A chunk of row changes, as the merge batcher of differential keeps them.
+type RowChunk = Vec<((Vec<u8>, Row), Time, Diff)>;
+
+/// The batcher of [`Rows`]: differential's merge batcher, with batches in our layout.
+pub type RowsBatcher = MergeBatcher<
+    ContainerChunker<RowChunk>,
+    VecMerger<(Vec<u8>, Row), Time, Diff>,
+    OrdValBuilder<RowLayout, RowChunk>,
+>;
+
+/// Arranges `rows` by key on the worker that holds each row, with no exchange.
+///
+/// `arrange_by_key` would send each row to the worker of the hash of its key, and in a cluster
+/// of many processes, that moves whole rows over the network. The rows of a node are already
+/// split over the workers, by the parts of a source or by the exchange of an operator. No
+/// reader of a node needs all the rows of a key on one worker. Readers map the rows in place,
+/// or they exchange what they need.
+pub fn arrange_rows<'s>(rows: Rows<'s>, name: &str) -> Arranged<'s, RowTrace> {
+    arrange_core::<_, _, RowsBatcher, RowSpine>(rows.inner, Pipeline, name, RowsBatcher::new)
+}
 
 /// Byte strings in one buffer, with the end of each string in an offset list.
 #[derive(Clone)]

@@ -1,0 +1,607 @@
+//! Compiles checked plans to differential dataflow.
+//!
+//! The row operations (`filter`, `select`, `with_columns`, `drop`, and `rename`) are fused.
+//! The compiler replaces each column reference with the expression that computes the column,
+//! so a chain of row operations becomes one row program over the input row, with no rows in
+//! between. A source is read in place, from its arrangement.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use diff_table_data::{DataType, Dictionaries, Encoding, Field, Layout, RowWriter, Schema};
+use diff_table_plan::{
+    BinaryOp, Catalog, Checker, ErrorKind, Expr, ExprContext, Literal, Plan, PlanError, Table,
+    TableType,
+};
+use differential_dataflow::operators::arrange::arrangement::Arranged;
+
+use super::dicts::{DictCache, DictSlot, PlanDicts};
+use super::eval::{CExpr, Input, Read, V, Write, read_of, write, write_of};
+use crate::fault::Fault;
+use crate::trace::{Row, RowTrace, Rows};
+
+/// A node that a plan can read: its arrangement of rows and its schema.
+pub(crate) struct InputNode<'s> {
+    /// The rows of the node, by key.
+    pub(crate) arranged: Arranged<'s, RowTrace>,
+    /// The columns of the rows.
+    pub(crate) schema: Schema,
+}
+
+impl fmt::Debug for InputNode<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InputNode")
+            .field("schema", &self.schema)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The rows of a compiled plan.
+pub(crate) enum Output<'s> {
+    /// The plan only reads an input node, so its rows are the arrangement of that node, with
+    /// no copy.
+    Arranged(Arranged<'s, RowTrace>),
+    /// New rows, which the node host arranges.
+    Rows(Rows<'s>),
+}
+
+/// A compiled plan: its rows, and how to read them.
+pub(crate) struct Compiled<'s> {
+    /// The rows. If `bound`, each key starts with the 8-byte big-endian ID of its binding.
+    pub(crate) output: Output<'s>,
+    /// True if the rows of each binding are separate (see `output`).
+    pub(crate) bound: bool,
+    /// The type of the output.
+    pub(crate) ty: TableType,
+    /// The encoding of each output column, in the order of the fields.
+    pub(crate) encodings: Vec<Encoding>,
+}
+
+impl fmt::Debug for Compiled<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Compiled")
+            .field("bound", &self.bound)
+            .field("ty", &self.ty)
+            .field("encodings", &self.encodings)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Compiled<'_> {
+    /// Returns the schema of the output.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the compiler made an encoding that does not fit its type, which is a bug.
+    pub(crate) fn schema(&self) -> Schema {
+        let columns = self
+            .ty
+            .fields
+            .iter()
+            .zip(&self.encodings)
+            .map(|(f, e)| diff_table_data::Column {
+                field: f.clone(),
+                encoding: e.clone(),
+            })
+            .collect();
+        Schema::new(columns).expect("the compiler makes encodings that fit their types")
+    }
+}
+
+/// Why a plan does not compile.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CompileError {
+    /// The plan is not valid.
+    #[error(transparent)]
+    Plan(#[from] PlanError),
+    /// The plan reads a node that does not run on this worker.
+    #[error("the node {0:?} does not run")]
+    NotRunning(String),
+    /// The plan is valid, but the compiler does not support it yet.
+    #[error("{at}: {what} is not supported yet")]
+    NotYet {
+        /// The place in the plan.
+        at: String,
+        /// What is not supported.
+        what: String,
+    },
+}
+
+fn not_yet(at: &str, what: &str) -> CompileError {
+    CompileError::NotYet {
+        at: at.to_string(),
+        what: what.to_string(),
+    }
+}
+
+fn plan_err(at: &str, kind: ErrorKind) -> CompileError {
+    CompileError::Plan(PlanError {
+        at: at.to_string(),
+        kind,
+    })
+}
+
+/// Checks and compiles `view`, which reads the nodes `inputs`. The dictionaries of the
+/// columns are in `dicts`. The row logic of the view runs inside `fault`.
+///
+/// # Errors
+///
+/// Returns an error if the plan is not valid, if it reads a node that does not run, or if the
+/// compiler does not support it yet.
+pub(crate) fn compile<'s>(
+    view: &Plan,
+    inputs: &HashMap<String, InputNode<'s>>,
+    dicts: &Dictionaries,
+    fault: &Fault,
+) -> Result<Compiled<'s>, CompileError> {
+    let catalog: Catalog = inputs
+        .iter()
+        .map(|(name, n)| {
+            let fields = n.schema.columns().iter().map(|c| c.field.clone()).collect();
+            (name.clone(), fields)
+        })
+        .collect();
+    let mut c = Compiler {
+        checker: Checker::new(view, &catalog)?,
+        inputs,
+        dicts,
+        plan_dicts: PlanDicts::default(),
+        fault: fault.clone(),
+    };
+    let node = c.node(&view.root)?;
+    c.finish(node)
+}
+
+/// The base rows of a node.
+enum Base<'s> {
+    Arranged(Arranged<'s, RowTrace>),
+    Rows(Rows<'s>),
+}
+
+/// A table: base rows, and the fused row operations on them that do not run yet.
+struct Node<'s> {
+    base: Base<'s>,
+    /// The encodings of the base rows.
+    base_encodings: Vec<Encoding>,
+    ty: TableType,
+    /// For each column of `ty`, how to compute it from a base row.
+    outputs: Vec<CExpr>,
+    /// The encoding of each column of `ty`.
+    encodings: Vec<Encoding>,
+    /// A base row passes when all of these are true.
+    filters: Vec<CExpr>,
+    /// True if the outputs are the base row as it is.
+    identity: bool,
+    /// True if each base key starts with the 8-byte ID of a binding.
+    bound: bool,
+}
+
+/// The row program of a node: it filters each base row and writes the output row.
+///
+/// Each worker has its own copy, with its own buffers and its own dictionary cache. So a row
+/// allocates only its output row.
+#[derive(Debug)]
+struct Program {
+    layout: Layout,
+    /// The columns that the filters and the outputs read, for `Layout::spans_of`.
+    cols: Vec<usize>,
+    filters: Vec<CExpr>,
+    outputs: Vec<(CExpr, Write)>,
+    cache: DictCache,
+    spans: Vec<Option<(usize, usize)>>,
+    writer: RowWriter,
+}
+
+impl Program {
+    /// Runs the program on `row`. Returns the output row, or `None` if the row does not pass
+    /// the filters.
+    fn apply(&mut self, row: &[u8], params: &[V<'_>]) -> Option<Row> {
+        let Program {
+            layout,
+            cols,
+            filters,
+            outputs,
+            cache,
+            spans,
+            writer,
+        } = self;
+        layout.spans_of(row, cols, spans);
+        let input = Input {
+            row,
+            spans,
+            slots: &[],
+            params,
+        };
+        if !filters
+            .iter()
+            .all(|f| f.eval(input, cache) == V::Bool(true))
+        {
+            return None;
+        }
+        writer.clear();
+        for (e, out) in outputs.iter() {
+            let v = e.eval(input, cache);
+            write(writer, &v, out, cache);
+        }
+        Some(Row::from(writer.finish()))
+    }
+}
+
+struct Compiler<'a, 's> {
+    checker: Checker<'a>,
+    inputs: &'a HashMap<String, InputNode<'s>>,
+    dicts: &'a Dictionaries,
+    plan_dicts: PlanDicts,
+    fault: Fault,
+}
+
+impl<'s> Compiler<'_, 's> {
+    /// Returns how to read a column with the encoding `encoding` and the type `dtype`.
+    fn read(
+        &mut self,
+        encoding: &Encoding,
+        dtype: &DataType,
+        at: &str,
+    ) -> Result<Read, CompileError> {
+        let slot = self.dict_slot(encoding, at)?;
+        Ok(read_of(encoding, dtype, slot))
+    }
+
+    /// Returns the slot of the dictionary of a `Dict` column.
+    fn dict_slot(
+        &mut self,
+        encoding: &Encoding,
+        at: &str,
+    ) -> Result<Option<DictSlot>, CompileError> {
+        match encoding {
+            Encoding::Dict(id) => {
+                self.plan_dicts
+                    .slot(*id, self.dicts)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        not_yet(
+                            at,
+                            &format!("the dictionary {id}, which this process does not have,"),
+                        )
+                    })
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Makes the row program of `node`.
+    fn program(&mut self, node: &Node<'_>) -> Result<Program, CompileError> {
+        let mut outputs = Vec::with_capacity(node.outputs.len());
+        for (e, enc) in node.outputs.iter().zip(&node.encodings) {
+            let slot = self.dict_slot(enc, "output")?;
+            outputs.push((e.clone(), write_of(enc, slot)));
+        }
+        let cols = CExpr::cols_of(node.filters.iter().chain(node.outputs.iter()));
+        Ok(Program {
+            layout: Layout::new(node.base_encodings.clone()),
+            cols,
+            filters: node.filters.clone(),
+            outputs,
+            cache: self.plan_dicts.cache(),
+            spans: Vec::new(),
+            writer: RowWriter::new(node.outputs.len()),
+        })
+    }
+
+    /// Runs the pending row operations of `node`, and returns its rows.
+    fn finish(&mut self, node: Node<'s>) -> Result<Compiled<'s>, CompileError> {
+        let output = match node.base {
+            Base::Arranged(ref a) if node.identity => Output::Arranged(a.clone()),
+            Base::Rows(ref r) if node.identity => Output::Rows(r.clone()),
+            _ => {
+                let mut program = self.program(&node)?;
+                let fault = self.fault.clone();
+                let rows = match node.base {
+                    Base::Arranged(a) => a.flat_map_ref(move |key: &[u8], row: &Row| {
+                        fault
+                            .run(|| program.apply(row, &[]))
+                            .flatten()
+                            .map(|out| (key.to_vec(), out))
+                    }),
+                    Base::Rows(r) => r.flat_map(move |(key, row)| {
+                        fault
+                            .run(|| program.apply(&row, &[]))
+                            .flatten()
+                            .map(|out| (key, out))
+                    }),
+                };
+                Output::Rows(rows)
+            }
+        };
+        Ok(Compiled {
+            output,
+            bound: node.bound,
+            ty: node.ty,
+            encodings: node.encodings,
+        })
+    }
+
+    /// Returns the column expressions of a node whose outputs are its base row.
+    fn columns(
+        &mut self,
+        fields: &[Field],
+        encodings: &[Encoding],
+    ) -> Result<Vec<CExpr>, CompileError> {
+        fields
+            .iter()
+            .zip(encodings)
+            .enumerate()
+            .map(|(col, (f, e))| {
+                Ok(CExpr::Col {
+                    col,
+                    read: self.read(e, &f.dtype, &f.name)?,
+                })
+            })
+            .collect()
+    }
+
+    fn node(&mut self, t: &Table) -> Result<Node<'s>, CompileError> {
+        let ty = self.checker.table(t)?;
+        match t {
+            Table::Source { name } => {
+                let input = self
+                    .inputs
+                    .get(name)
+                    .ok_or_else(|| CompileError::NotRunning(name.clone()))?;
+                let encodings = input.schema.encodings();
+                let outputs = self.columns(&ty.fields, &encodings)?;
+                Ok(Node {
+                    base: Base::Arranged(input.arranged.clone()),
+                    base_encodings: encodings.clone(),
+                    ty,
+                    outputs,
+                    encodings,
+                    filters: Vec::new(),
+                    identity: true,
+                    bound: false,
+                })
+            }
+            Table::Filter { input, predicate } => {
+                let mut n = self.node(input)?;
+                let p = self.expr(predicate, &n, "filter")?;
+                n.filters.push(p);
+                n.identity = false;
+                n.ty = ty;
+                Ok(n)
+            }
+            Table::Select { input, exprs } => {
+                let mut n = self.node(input)?;
+                let mut outputs = Vec::with_capacity(exprs.len());
+                let mut encodings = Vec::with_capacity(exprs.len());
+                for (i, (e, f)) in exprs.iter().zip(&ty.fields).enumerate() {
+                    let c = self.expr(e, &n, &format!("select[{i}]"))?;
+                    encodings.push(encoding_of(&c, &f.dtype, &n.base_encodings));
+                    outputs.push(c);
+                }
+                n.outputs = outputs;
+                n.encodings = encodings;
+                n.ty = ty;
+                n.identity = false;
+                Ok(n)
+            }
+            Table::WithColumns { input, exprs } => {
+                let mut n = self.node(input)?;
+                let mut added = Vec::with_capacity(exprs.len());
+                for (i, e) in exprs.iter().enumerate() {
+                    let at = format!("with_columns[{i}]");
+                    let name = self
+                        .checker
+                        .expr(e, &n.ty.fields, ExprContext::Row)
+                        .map_err(|kind| plan_err(&at, kind))?
+                        .name;
+                    added.push((name, self.expr(e, &n, &at)?));
+                }
+                for (name, e) in added {
+                    match n.ty.fields.iter().position(|f| f.name == name) {
+                        Some(i) => n.outputs[i] = e,
+                        None => n.outputs.push(e),
+                    }
+                }
+                n.encodings = n
+                    .outputs
+                    .iter()
+                    .zip(&ty.fields)
+                    .map(|(e, f)| encoding_of(e, &f.dtype, &n.base_encodings))
+                    .collect();
+                n.ty = ty;
+                n.identity = false;
+                Ok(n)
+            }
+            Table::Drop { input, columns } => {
+                let mut n = self.node(input)?;
+                let keep: Vec<bool> =
+                    n.ty.fields
+                        .iter()
+                        .map(|f| !columns.contains(&f.name))
+                        .collect();
+                let mut keep_iter = keep.iter();
+                n.outputs
+                    .retain(|_| *keep_iter.next().expect("one flag for each column"));
+                let mut keep_iter = keep.iter();
+                n.encodings
+                    .retain(|_| *keep_iter.next().expect("one flag for each column"));
+                n.ty = ty;
+                n.identity = false;
+                Ok(n)
+            }
+            Table::Rename { input, .. } => {
+                let mut n = self.node(input)?;
+                n.ty = ty;
+                Ok(n)
+            }
+            Table::GroupBy { .. } => Err(not_yet("group_by", "group_by")),
+            Table::Sort { .. } | Table::Slice { .. } => Err(not_yet("sort", "sort and slice")),
+            Table::Join { .. } => Err(not_yet("join", "join")),
+        }
+    }
+
+    /// Compiles the expression `e` over the outputs of `n`.
+    fn expr(&mut self, e: &Expr, n: &Node<'_>, at: &str) -> Result<CExpr, CompileError> {
+        let dtype = |c: &Self, e: &Expr| {
+            c.checker
+                .expr(e, &n.ty.fields, ExprContext::Row)
+                .map(|t| t.dtype)
+                .map_err(|kind| plan_err(at, kind))
+        };
+        Ok(match e {
+            Expr::Col(name) => {
+                let i =
+                    n.ty.fields
+                        .iter()
+                        .position(|f| &f.name == name)
+                        .ok_or_else(|| plan_err(at, ErrorKind::UnknownColumn(name.clone())))?;
+                n.outputs[i].clone()
+            }
+            Expr::Lit(l) => CExpr::Lit(lit(l)),
+            Expr::Param(_) => return Err(not_yet(at, "a parameter")),
+            Expr::Len | Expr::Agg { .. } => return Err(not_yet(at, "an aggregation")),
+            Expr::Alias { expr, .. } => self.expr(expr, n, at)?,
+            Expr::Binary { left, op, right } => {
+                let lt = dtype(self, left)?;
+                let rt = dtype(self, right)?;
+                let l = self.expr(left, n, at)?;
+                let r = self.expr(right, n, at)?;
+                self.binary(*op, l, &lt, r, &rt, at)?
+            }
+            Expr::Not(x) => CExpr::Not(Box::new(self.expr(x, n, at)?)),
+            Expr::Neg(x) => CExpr::Neg(Box::new(self.expr(x, n, at)?)),
+            Expr::IsNull(x) => CExpr::IsNull {
+                expr: Box::new(self.expr(x, n, at)?),
+                negate: false,
+            },
+            Expr::IsNotNull(x) => CExpr::IsNull {
+                expr: Box::new(self.expr(x, n, at)?),
+                negate: true,
+            },
+            Expr::FillNull { expr, value } => CExpr::FillNull {
+                expr: Box::new(self.expr(expr, n, at)?),
+                value: Box::new(self.expr(value, n, at)?),
+            },
+            Expr::When {
+                predicate,
+                then,
+                otherwise,
+            } => CExpr::When {
+                predicate: Box::new(self.expr(predicate, n, at)?),
+                then: Box::new(self.expr(then, n, at)?),
+                otherwise: Box::new(self.expr(otherwise, n, at)?),
+            },
+            Expr::Cast { expr, dtype: to } => CExpr::Cast {
+                from: dtype(self, expr)?,
+                expr: Box::new(self.expr(expr, n, at)?),
+                to: to.clone(),
+            },
+            Expr::Dt { expr, part } => CExpr::Dt {
+                from: dtype(self, expr)?,
+                expr: Box::new(self.expr(expr, n, at)?),
+                part: *part,
+            },
+        })
+    }
+
+    /// Compiles a binary operation. A comparison of a dictionary column with a string literal
+    /// compares IDs, and a comparison of an enum with a string literal compares indexes. Both
+    /// find the ID or index once, when the plan compiles.
+    fn binary(
+        &mut self,
+        op: BinaryOp,
+        l: CExpr,
+        lt: &DataType,
+        r: CExpr,
+        rt: &DataType,
+        at: &str,
+    ) -> Result<CExpr, CompileError> {
+        let eq = matches!(op, BinaryOp::Eq | BinaryOp::NotEq);
+        // Put a literal on the right. Only comparisons swap, and an ordering flips.
+        let (l, lt, r, rt, op) = match (&l, &r) {
+            (CExpr::Lit(V::Str(_)), _) if op.is_comparison() => (r, rt, l, lt, flip(op)),
+            _ => (l, lt, r, rt, op),
+        };
+        Ok(match (l, r) {
+            (
+                CExpr::Col {
+                    col,
+                    read: Read::Dict(slot),
+                },
+                CExpr::Lit(V::Str(text)),
+            ) if eq => {
+                let id = self.plan_dicts.get(slot).intern(&text).map_err(|e| {
+                    not_yet(
+                        at,
+                        &format!("a comparison while the dictionary fails ({e})"),
+                    )
+                })?;
+                CExpr::DictEq {
+                    col,
+                    id,
+                    negate: op == BinaryOp::NotEq,
+                }
+            }
+            (l, CExpr::Lit(V::Str(text))) if matches!(lt, DataType::Enum(_)) => {
+                let DataType::Enum(symbols) = lt else {
+                    unreachable!("the guard matched an enum")
+                };
+                let index = symbols.iter().position(|s| s.as_bytes() == text.as_ref());
+                // The checker rejects a string that is not a symbol of the enum.
+                let i = index.ok_or_else(|| {
+                    plan_err(
+                        at,
+                        ErrorKind::UnknownSymbol(String::from_utf8_lossy(&text).into_owned()),
+                    )
+                })?;
+                CExpr::Binary {
+                    op,
+                    left: Box::new(l),
+                    right: Box::new(CExpr::Lit(V::Int(
+                        i64::try_from(i).expect("an enum has fewer than 2^63 symbols"),
+                    ))),
+                }
+            }
+            (l, r) => {
+                let _ = rt;
+                CExpr::Binary {
+                    op,
+                    left: Box::new(l),
+                    right: Box::new(r),
+                }
+            }
+        })
+    }
+}
+
+/// Returns the operation with its operands swapped: `a < b` is `b > a`.
+fn flip(op: BinaryOp) -> BinaryOp {
+    match op {
+        BinaryOp::Lt => BinaryOp::Gt,
+        BinaryOp::LtEq => BinaryOp::GtEq,
+        BinaryOp::Gt => BinaryOp::Lt,
+        BinaryOp::GtEq => BinaryOp::LtEq,
+        op => op,
+    }
+}
+
+/// Returns the encoding of the value of `e`, which has the type `dtype`. A column keeps the
+/// encoding of the base row, so a dictionary column stays a dictionary column. A computed
+/// value gets the default encoding of its type.
+fn encoding_of(e: &CExpr, dtype: &DataType, base: &[Encoding]) -> Encoding {
+    match e {
+        CExpr::Col { col, .. } => base[*col].clone(),
+        _ => Encoding::of(dtype),
+    }
+}
+
+fn lit(l: &Literal) -> V<'static> {
+    match l {
+        Literal::Null => V::Null,
+        Literal::Boolean(b) => V::Bool(*b),
+        Literal::Int(i) => V::Int(*i),
+        Literal::Float(f) => V::Float(*f),
+        Literal::String(s) => V::Str(s.as_bytes().to_vec().into()),
+    }
+}

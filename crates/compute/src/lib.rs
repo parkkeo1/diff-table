@@ -4,6 +4,8 @@
 //! The crate re-exports [`timely`] and [`differential_dataflow`], so a source kind uses the
 //! same versions as the crate.
 
+pub mod compiler;
+mod fault;
 pub mod source;
 pub mod trace;
 
