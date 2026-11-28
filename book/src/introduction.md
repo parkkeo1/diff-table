@@ -2,7 +2,9 @@
 
 diff-table is a Rust library for live, ticking tables. You define views over your data, and diff-table keeps each view up to date as the data changes. A client that watches a view gets all of its rows once, and from then on it gets only the rows that change.
 
-It's meant for dashboards and user interfaces over data that changes quickly, where many people watch the same views at once. Recomputing each view from scratch on every change would waste work, and it would get slower as the data grows. Instead, diff-table updates each view by exactly what changed, and every client that watches the same view shares that work. Monitoring a trading desk is a good example. Orders, trades, and prices for an options market can change thousands of times a second, and the people watching want their positions, fills, and risk to keep up. The [demo](./start/demo.md) is a small version of this.
+It's meant for dashboards and user interfaces over data that changes quickly, where many people watch the same views at once. Recomputing each view from scratch on every change, such as by polling an OLAP database with the same queries over and over, wastes work and gets slower as the data grows. Instead, diff-table updates each view by exactly what changed, and every client that watches the same view shares that work.
+
+Live views over trading data are a good example. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made. The [demo](./start/demo.md) is a small version of this.
 
 diff-table is built on [timely dataflow] and [differential dataflow], which do the hard incremental work: when an input changes, differential dataflow computes only the change to each output rather than the whole output again. diff-table adds the pieces an application needs around that core:
 
@@ -17,13 +19,13 @@ This book is for developers who build applications with diff-table. We assume yo
 
 ## Inspiration
 
-diff-table draws on:
+diff-table builds on ideas from:
 
-- [timely dataflow] and [differential dataflow], which it's built on.
-- [DBSP], a Rust incremental view engine from Feldera.
+- [timely dataflow] and [differential dataflow], plus Frank McSherry's [blog], including [Towards a Vectorized, Interpreted Differential Dataflow][vectorized].
+- [Materialize], a real-time data platform for incrementally updated SQL views, also built on timely and differential dataflow.
+- [DBSP], Feldera's core incremental view engine in Rust.
 - [Incremental], Jane Street's OCaml library for incremental computation.
-- Jamie Brandon's post on [map of incremental and streaming systems][map].
-- Frank McSherry's post on [vectorized, interpreted differential dataflow][vectorized].
+- Jamie Brandon's [An Opinionated Map of Incremental and Streaming Systems][map].
 
 ## Status
 
@@ -45,6 +47,8 @@ For every type and function, run `cargo doc --open` in the repository.
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow
 [Polars]: https://pola.rs
 [Incremental]: https://github.com/janestreet/incremental
+[Materialize]: https://github.com/MaterializeInc/materialize
 [DBSP]: https://github.com/feldera/feldera/tree/main/crates/dbsp
 [map]: https://www.scattered-thoughts.net/writing/an-opinionated-map-of-incremental-and-streaming-systems/
+[blog]: https://github.com/frankmcsherry/blog
 [vectorized]: https://github.com/frankmcsherry/blog/blob/master/posts/2026-11-12.md
