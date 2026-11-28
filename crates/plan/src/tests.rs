@@ -249,6 +249,13 @@ fn type_rules_follow_polars() {
                 time_zone: None,
             })
             .alias("date_ns"),
+        col("event_time")
+            .cast(DataType::Date)
+            .cast(DataType::Datetime {
+                unit: TimeUnit::Milliseconds,
+                time_zone: None,
+            })
+            .alias("date_ms"),
         col("region").is_null().alias("no_region"),
         (!col("region").is_null() & col("m.size").gt(param("min_size"))).alias("both"),
         col("flow").eq(param("flow")).alias("picked"),
@@ -291,6 +298,11 @@ fn type_rules_follow_polars() {
         got("date_ns"),
         ("datetime[ns]".into(), true),
         "a date after 2262 does not fit nanoseconds"
+    );
+    assert_eq!(
+        got("date_ms"),
+        ("datetime[ms]".into(), true),
+        "a date is an i64 of days, so even milliseconds can overflow"
     );
     assert_eq!(got("no_region"), ("boolean".into(), false));
     assert_eq!(got("both"), ("boolean".into(), false));

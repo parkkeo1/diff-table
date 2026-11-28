@@ -310,3 +310,44 @@ fn a_view_that_panics_on_a_row_fails_alone() {
     });
     group.stop();
 }
+
+#[test]
+fn a_worker_refuses_a_view_that_reads_a_node_with_parameters() {
+    let mut group = Group::start();
+    let (bound, reader) = (NodeId::new(1), NodeId::new(2));
+    let plan = Plan::new(
+        "bound",
+        source("orders").filter(col("id").gt(diff_table_plan::param("min"))),
+    )
+    .with_param(diff_table_plan::ParamDef::new(
+        "min",
+        diff_table_data::DataType::Int64,
+        0,
+    ));
+    group.command(Command::Build {
+        node: bound,
+        plan: Arc::new(plan),
+        inputs: vec![("orders".into(), NodeId::new(0))],
+    });
+    wait_for(
+        &group.reports,
+        2,
+        |r| matches!(r, Report::NodeBuilt { node, result, .. } if *node == bound && result.is_ok()),
+    );
+    // The coordinator refuses this plan once it knows the schema of `bound`. A build that it
+    // sends before then reaches the workers, and they refuse it.
+    group.command(Command::Build {
+        node: reader,
+        plan: Arc::new(Plan::new("reader", source("bound"))),
+        inputs: vec![("bound".into(), bound)],
+    });
+    wait_for(&group.reports, 2, |r| match r {
+        Report::NodeBuilt { node, result, .. } if *node == reader => {
+            let err = result.as_ref().expect_err("the workers refuse the plan");
+            assert!(err.contains("bound"), "the error names the input: {err}");
+            true
+        }
+        _ => false,
+    });
+    group.stop();
+}

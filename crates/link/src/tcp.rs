@@ -13,7 +13,8 @@
 //! closes, as it does for a channel whose sender is gone.
 //!
 //! A process can also stop with no close, for example when its machine loses power. So each
-//! connection uses TCP keepalive, and an end finds a lost peer in about half a minute.
+//! connection uses TCP keepalive. On Linux and macOS, an end finds a lost peer in about 25
+//! seconds. Other systems use their own keepalive interval, which can be longer.
 //!
 //! # Examples
 //!
@@ -74,7 +75,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The idle time before the first keepalive probe, the time between probes, and the number of
 /// probes with no answer before the connection fails. Together they find a lost peer in about
-/// 25 seconds.
+/// 25 seconds. Only Linux and macOS take the interval and the number of probes here.
 const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -102,8 +103,9 @@ pub enum TcpError {
     Frame(#[from] FrameError),
 }
 
-/// Connects to the process at `address`, and prepares the connection with [`prepare`]. A
-/// connect that gets no answer fails after 10 seconds.
+/// Connects to the process at `address`, and prepares the connection with [`prepare`]. It
+/// tries each address that `address` resolves to, and each try fails after 10 seconds with no
+/// answer.
 ///
 /// # Errors
 ///

@@ -179,6 +179,9 @@ impl WorkerGroup {
     /// group after it starts, for example for a wrong number of workers. Then the group stops,
     /// and [`WorkerGroup::wait`] returns [`GroupError::Disconnected`].
     pub fn start(config: WorkerGroupConfig, base: BaseNodes) -> Result<Self, StartError> {
+        if config.workers == 0 {
+            return Err(GroupError::NoWorkers.into());
+        }
         let cluster = tcp::connect(&config.coordinator, LinkKind::Cluster, &config.build, None)?;
         let (group, thread) = group::spawn(
             GroupConfig {

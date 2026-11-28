@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use diff_table_data::{DataType, Field, TimeUnit};
+use diff_table_data::{DataType, Field};
 use serde::{Deserialize, Serialize};
 
 use crate::expr::{AggFn, BinaryOp, DtPart, Expr, Literal};
@@ -593,13 +593,15 @@ impl<'a> Checker<'a> {
                         to: dtype.clone(),
                     });
                 }
-                // A value that does not fit the new type becomes null: a float that does not
-                // fit an integer, an `Int64` that does not fit an `Int32`, and a date that
-                // does not fit a datetime of microseconds or nanoseconds.
+                // A value that does not fit the new type becomes null. So these casts make
+                // a nullable column:
+                //
+                // - a float to an integer
+                // - an `Int64` to an `Int32`
+                // - a date to a datetime, in any unit, because a date is an `i64` of days
                 let lossy = (t.dtype.is_float() && dtype.is_integer())
                     || (t.dtype == DataType::Int64 && *dtype == DataType::Int32)
-                    || (t.dtype == DataType::Date
-                        && matches!(dtype, DataType::Datetime { unit, .. } if *unit != TimeUnit::Milliseconds));
+                    || (t.dtype == DataType::Date && matches!(dtype, DataType::Datetime { .. }));
                 let nullable = t.nullable || lossy;
                 Ok(TypedExpr {
                     name: t.name,

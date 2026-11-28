@@ -687,7 +687,7 @@ impl Hub {
             return;
         };
         // While the compute session is open, a node with no compute node has a define in
-        // flight. It stays until the answer comes, so that the hub releases what the
+        // flight. The node stays until the answer comes. Then the hub releases what the
         // coordinator holds for it, and a later define of the same plan finds it.
         if n.compute.is_none() && self.compute.is_some() {
             return;

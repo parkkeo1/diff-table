@@ -119,6 +119,9 @@ impl LocalCluster {
     /// Returns an error if the base nodes do not make a valid cluster, if the config has no
     /// workers, or if a thread does not start.
     pub fn start(config: LocalConfig, base: BaseNodes) -> Result<Self, StartError> {
+        if config.workers == 0 {
+            return Err(GroupError::NoWorkers.into());
+        }
         let coordinator = Coordinator::new(CoordinatorConfig {
             groups: 1,
             tick: config.tick,

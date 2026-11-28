@@ -41,9 +41,9 @@ impl Plan {
     /// parameter values, so they can share one node.
     ///
     /// The key leaves out the name of the view, the names of the parameters, and their
-    /// defaults. It keeps the types of the parameters, and whether each one can be null. Compute the key of a plan after it
-    /// passes [`check`](crate::check), because the key of a plan with an unknown parameter
-    /// can match the key of another plan.
+    /// defaults. It keeps the types of the parameters, and whether each one can be null.
+    /// Compute the key of a plan after it passes [`check`](crate::check), because the key of a
+    /// plan with an unknown parameter can match the key of another plan.
     #[must_use]
     pub fn key(&self) -> PlanKey {
         let index: HashMap<&str, usize> = self

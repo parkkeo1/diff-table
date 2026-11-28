@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// The pause after an accept fails. An error such as "too many open files" comes back at once
-/// on each try, so without a pause the thread would spin.
+/// The pause after an accept fails. An error such as "too many open files" returns at once on
+/// each try. Without a pause, the thread spins.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 /// Accepts connections on a thread, and gives each one to a handler on a thread of its own, so

@@ -44,9 +44,6 @@ pub enum GroupError {
     /// A thread of the worker group did not start.
     #[error("a thread of the worker group did not start")]
     Spawn(#[from] io::Error),
-    /// The timely connections to the other worker groups of a generation failed.
-    #[error("the timely connections to the other worker groups failed")]
-    Mesh(#[source] io::Error),
     /// The coordinator started a generation that this worker group cannot run.
     #[error("the worker group cannot run the generation: {0}")]
     Generation(String),
@@ -101,7 +98,7 @@ enum Event {
     /// A dictionary request of the authority, for the cluster link.
     Ask(FromGroup),
     /// The workers of a generation stopped.
-    Ended(Result<(), GroupError>),
+    Ended(Outcome),
     Stop,
 }
 
@@ -424,7 +421,7 @@ impl Runtime {
     }
 
     /// Releases the state of the running generation after its workers stop.
-    fn ended(&mut self, result: Result<(), GroupError>) {
+    fn ended(&mut self, outcome: Outcome) {
         let Some(running) = self.running.take() else {
             return;
         };
@@ -438,14 +435,16 @@ impl Runtime {
         }
         tracing::info!(generation = %running.generation, "the workers of a generation stopped");
         // The workers of a generation of many groups panic when they lose a connection to
-        // another group, and the mesh fails when a group goes before it connects. That ends
-        // the generation, not the group.
-        let lost = match &result {
-            Err(GroupError::Panic(reason)) if running.members > 1 && lost_peer(reason) => {
-                Some(reason.clone())
+        // another group. The mesh fails when a group stops before it connects. Both end the
+        // generation, not the group.
+        let (lost, result) = match outcome {
+            Outcome::MeshFailed(e) => (Some(e.to_string()), Ok(())),
+            Outcome::Done(Err(GroupError::Panic(reason)))
+                if running.members > 1 && lost_peer(&reason) =>
+            {
+                (Some(reason.clone()), Err(GroupError::Panic(reason)))
             }
-            Err(GroupError::Mesh(e)) => Some(e.to_string()),
-            _ => None,
+            Outcome::Done(result) => (None, result),
         };
         match (lost, result) {
             (Some(reason), _) => {
@@ -528,23 +527,30 @@ struct Workers {
 }
 
 impl Workers {
-    /// Runs the timely workers until they stop, and returns the first error.
-    fn run(self) -> Result<(), GroupError> {
-        let workers = self.workers;
+    /// Connects to the other worker groups, and then runs the timely workers until they stop.
+    fn run(self) -> Outcome {
         let sockets: Sockets = match &self.mesh {
             Some(mesh) if self.addresses.len() > 1 => {
-                let connected = mesh
-                    .connect(self.generation, self.place, &self.addresses, &self.stop)
-                    .map_err(GroupError::Mesh)?;
+                let connected =
+                    match mesh.connect(self.generation, self.place, &self.addresses, &self.stop) {
+                        Ok(connected) => connected,
+                        Err(e) => return Outcome::MeshFailed(e),
+                    };
                 let Some(sockets) = connected else {
                     // The generation stopped before every group connected.
-                    return Ok(());
+                    return Outcome::Done(Ok(()));
                 };
                 tracing::debug!(generation = %self.generation, place = self.place, "the timely connections are open");
                 sockets
             }
             _ => vec![None],
         };
+        Outcome::Done(self.execute(sockets))
+    }
+
+    /// Runs the timely workers on `sockets` until they stop, and returns the first error.
+    fn execute(self, sockets: Sockets) -> Result<(), GroupError> {
+        let workers = self.workers;
         // One group is a cluster of one: it takes the same path, with no sockets.
         let hooks = timely::communication::Hooks::default();
         let process = timely::communication::allocator::ProcessBuilder::new_typed_vector(
@@ -593,6 +599,16 @@ impl Workers {
         }
         result
     }
+}
+
+/// How the workers of a generation ended.
+#[derive(Debug)]
+enum Outcome {
+    /// The workers ran and stopped, with the first error if any.
+    Done(Result<(), GroupError>),
+    /// The timely connections to another group failed. This ends the generation, not the
+    /// group.
+    MeshFailed(io::Error),
 }
 
 /// The answer to a dictionary request.

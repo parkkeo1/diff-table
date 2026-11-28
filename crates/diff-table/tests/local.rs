@@ -73,7 +73,7 @@ fn a_client_that_stops_reading_loses_its_session() {
 }
 
 #[test]
-fn a_plan_cannot_read_a_node_with_parameters_even_before_it_is_built() {
+fn a_plan_cannot_read_a_node_with_parameters() {
     let mut h = Harness::start(2);
     let bound = Plan::new("big", source("orders").filter(col("size").gt(param("min"))))
         .with_param(ParamDef::new("min", DataType::Int64, 0));
@@ -105,4 +105,35 @@ fn a_plan_cannot_read_a_node_with_parameters_even_before_it_is_built() {
         }
     }
     h.stop();
+}
+
+#[test]
+fn a_config_with_no_workers_fails_before_anything_starts() {
+    use diff_table::compute::base::BaseNodes;
+    use diff_table::link::GroupId;
+    use diff_table::net::{WorkerGroup, WorkerGroupConfig};
+    use diff_table::{GroupError, LocalCluster, LocalConfig, StartError};
+
+    let config = LocalConfig {
+        workers: 0,
+        ..LocalConfig::default()
+    };
+    let err = LocalCluster::start(config, BaseNodes::new()).expect_err("no workers");
+    assert!(matches!(err, StartError::Group(GroupError::NoWorkers)));
+
+    // No coordinator listens at this address, so a connect would fail with another error.
+    let listener = || std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let config = WorkerGroupConfig {
+        group: GroupId::new(0),
+        workers: 0,
+        coordinator: "127.0.0.1:1".into(),
+        rows: listener(),
+        row_address: String::new(),
+        timely: listener(),
+        timely_address: String::new(),
+        build: "test".into(),
+        outbox: Default::default(),
+    };
+    let err = WorkerGroup::start(config, BaseNodes::new()).expect_err("no workers");
+    assert!(matches!(err, StartError::Group(GroupError::NoWorkers)));
 }
