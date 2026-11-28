@@ -34,12 +34,14 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 - **Step 11:** a snapshot is one Arrow batch, however large. The client protocol must split large snapshots into parts that fit its message limit.
 - **Step 14:** a store keeps its own copy of each row, so each changed row allocates once, and snapshots and diffs clone an `Arc` for each row. We measure this before we change it.
-- **Steps 9 and 12:** a view server opens its row links by the addresses in `Opened`. One process needs a registry from addresses to worker group ends.
+- **Step 12:** one process runs one worker group, because the timely workers of many groups need TCP. The TCP transport implements `Connect`, which opens the links of a view server.
+- **Step 13:** `SourceFactory::build` gets no dictionaries. A source kind that writes dictionary columns needs the group's dictionaries when it builds.
 - **Step 12:** the TCP transport copies each batch into its frame. Vectored writes can remove the copy.
 - **Step 14 measures these costs:**
   - A computed node allocates a key and a row for each output row, because `Rows` is a `VecCollection`. The fix is a flat container for row streams.
   - A join arranges its right table a second time, by a hash of the key, because a source's partition is not a function of the key.
   - The row sender reads the dictionary columns of each exported row to find new IDs.
+  - A role thread builds a flume selector for each message that it receives.
 - **Step 14 also adds** the prototype's row benchmarks, a release profile with LTO, and a CI check of the MSRV.
 - **Later:** typed literals for dates and times, and the retention policy of append-only sources.
 
@@ -62,8 +64,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 Do the steps in order. Each step ports its tests and updates the book. Run the checks in CLAUDE.md before each commit.
 
-- [x] 0–8. The workspace, CI, the book, `diff-table-data`, `diff-table-plan`, `diff-table-link`, `diff-table-compute`, `diff-table-coordinator`, and `diff-table-view`.
-- [ ] 9. **One process.** Assemble all roles in the facade on in-process links. Add the test harness and the oracle test.
+- [x] 0–9. The workspace, CI, the book, `diff-table-data`, `diff-table-plan`, `diff-table-link`, `diff-table-compute`, `diff-table-coordinator`, `diff-table-view`, and `LocalCluster` with the oracle test.
 - [ ] 10. **Built-in Rust dataflows.** Add the trait in `diff-table-compute`, and publish each dataflow as a node.
 - [ ] 11. **The client protocol.** The `.proto` files in `diff-table-api` with the plan round-trip test, the axum router in `diff-table-server`, and `diff-table-client`.
 - [ ] 12. **Many processes.** The TCP transport, the multi-process assembly, and the tests on loopback TCP.

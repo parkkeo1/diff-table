@@ -11,6 +11,13 @@
 //! | [`link`] | `diff-table-link` | Links between the roles: messages, flat batches, frames, and the outbox |
 //! | [`plan`] | `diff-table-plan` | Plans of views: tables, expressions, parameters, and the type checker |
 //! | [`view`] | `diff-table-view` | The view server: client sessions, viewports, bindings, and stores |
+//!
+//! # One process
+//!
+//! [`LocalCluster`] runs every role of a cluster in this process: a coordinator, one worker
+//! group, and one view server. Each role runs on its own thread, and the roles talk on
+//! in-process links with the same code as in a cluster of many processes. Clients connect to
+//! the view server as [`LocalClient`]s.
 
 pub use diff_table_compute as compute;
 pub use diff_table_coordinator as coordinator;
@@ -18,3 +25,18 @@ pub use diff_table_data as data;
 pub use diff_table_link as link;
 pub use diff_table_plan as plan;
 pub use diff_table_view as view;
+
+mod local;
+mod role;
+
+pub use local::{LocalCluster, LocalConfig, StartError};
+pub use role::group::GroupError;
+pub use role::view::{LocalClient, Stopped};
+
+// C-SEND-SYNC: an application moves a cluster and its clients to other threads.
+const _: () = {
+    const fn send_sync<T: Send + Sync>() {}
+    send_sync::<LocalCluster>();
+    send_sync::<LocalClient>();
+    send_sync::<GroupError>();
+};

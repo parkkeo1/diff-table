@@ -1,0 +1,248 @@
+//! All the roles of a cluster in one process.
+
+use std::io;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use diff_table_compute::source::SourceFactory;
+use diff_table_coordinator::{ConfigError, Coordinator, CoordinatorConfig};
+use diff_table_data::Dictionaries;
+use diff_table_link::channel::{self, ControlClient, RowClient};
+use diff_table_link::{GroupId, OutboxConfig, RowHello};
+use flume::Sender;
+
+use crate::role::Connect;
+use crate::role::coordinator::{self, Accept};
+use crate::role::group::{self, GroupConfig, GroupError, GroupHandle};
+use crate::role::view::{self, LocalClient, ViewHandle};
+
+/// The row address of the worker group of a local cluster.
+const ROW_ADDRESS: &str = "local";
+
+/// The number of row messages that wait on a row link before the worker group's outbox holds
+/// them.
+const ROW_LINK_CAPACITY: usize = 64;
+
+/// The settings of a [`LocalCluster`].
+#[derive(Debug, Clone)]
+pub struct LocalConfig {
+    /// The number of timely workers.
+    pub workers: usize,
+    /// The time between two ticks.
+    pub tick: Duration,
+}
+
+impl Default for LocalConfig {
+    /// One worker, and a tick every 100 milliseconds.
+    fn default() -> Self {
+        Self {
+            workers: 1,
+            tick: Duration::from_millis(100),
+        }
+    }
+}
+
+/// Why a [`LocalCluster`] did not start.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    /// The sources do not make a valid cluster.
+    #[error("the sources do not make a valid cluster")]
+    Config(#[from] ConfigError),
+    /// The worker group did not start.
+    #[error("the worker group did not start")]
+    Group(#[from] GroupError),
+    /// A thread did not start.
+    #[error("a thread did not start")]
+    Spawn(#[from] io::Error),
+}
+
+/// A cluster with all its roles in this process: a coordinator, one worker group, and one
+/// view server, on in-process links.
+///
+/// Each role runs on its own thread, with the same code as in a cluster of many processes.
+/// Clients connect to the view server with [`LocalCluster::connect`].
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use diff_table::compute::source::FeedSource;
+/// use diff_table::data::{Column, DataType, Field, Schema};
+/// use diff_table::view::{ClientEvent, ClientRequest};
+/// use diff_table::{LocalCluster, LocalConfig};
+///
+/// let schema = Schema::new(vec![Column::new(Field::new("id", DataType::Int64, false))])?;
+/// let orders = Arc::new(FeedSource::new("orders", schema));
+/// let cluster = LocalCluster::start(LocalConfig::default(), vec![orders])?;
+///
+/// let client = cluster.connect();
+/// // Wait until the view server has its compute session.
+/// let mut events = client.events().iter();
+/// events.find(|event| matches!(event, ClientEvent::Status { live: true }));
+/// client.send(ClientRequest::List { request: 1 })?;
+/// let catalog = events.find_map(|event| match event {
+///     ClientEvent::Catalog { nodes, .. } => Some(nodes),
+///     _ => None,
+/// });
+/// assert_eq!(catalog.expect("an answer")[0].name, "orders");
+///
+/// drop(client);
+/// cluster.stop()?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug)]
+pub struct LocalCluster {
+    view: ViewHandle,
+    group: GroupHandle,
+    threads: Option<Threads>,
+}
+
+#[derive(Debug)]
+struct Threads {
+    coordinator: JoinHandle<()>,
+    group: JoinHandle<Result<(), GroupError>>,
+    view: JoinHandle<()>,
+}
+
+impl LocalCluster {
+    /// Starts a cluster whose worker group builds `sources`. Source `i` is node `i`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if two sources have the same name, or if a thread does not start.
+    pub fn start(
+        config: LocalConfig,
+        sources: Vec<Arc<dyn SourceFactory>>,
+    ) -> Result<Self, StartError> {
+        let coordinator = Coordinator::new(CoordinatorConfig {
+            groups: 1,
+            tick: config.tick,
+            sources: sources
+                .iter()
+                .map(|s| (s.name().to_owned(), s.schema().clone()))
+                .collect(),
+        })?;
+        let (accept, accepted) = flume::unbounded();
+        let coordinator = coordinator::spawn(coordinator, accepted)?;
+        let (group_end, coordinator_end) = channel::unbounded();
+        // The coordinator thread holds the receiver until `accept` closes.
+        let _ = accept.send(Accept::Cluster(coordinator_end));
+        let (group, group_thread) = group::spawn(
+            GroupConfig {
+                group: GroupId::new(0),
+                workers: config.workers,
+                row_address: ROW_ADDRESS.into(),
+                outbox: OutboxConfig::default(),
+            },
+            sources,
+            group_end,
+        )?;
+        let connect = LocalConnect {
+            coordinator: accept,
+            group: group.clone(),
+        };
+        let (view, view_thread) = match view::spawn("view-server".into(), connect) {
+            Ok(view) => view,
+            Err(e) => {
+                group.stop();
+                return Err(e.into());
+            }
+        };
+        Ok(Self {
+            view,
+            group,
+            threads: Some(Threads {
+                coordinator,
+                group: group_thread,
+                view: view_thread,
+            }),
+        })
+    }
+
+    /// Opens a client session on the view server.
+    #[must_use]
+    pub fn connect(&self) -> LocalClient {
+        self.view.connect()
+    }
+
+    /// Returns the dictionaries of the worker group. A writer of source rows interns its
+    /// strings in them, and the coordinator gives the IDs.
+    #[must_use]
+    pub fn dictionaries(&self) -> &Arc<Dictionaries> {
+        self.group.dictionaries()
+    }
+
+    /// Stops every role and waits for its thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that stopped the worker group, such as the error of a source.
+    ///
+    /// # Panics
+    ///
+    /// Panics with the panic of a role thread, if one panicked.
+    pub fn stop(mut self) -> Result<(), GroupError> {
+        let threads = self.threads.take().expect("only stop takes the threads");
+        self.view.stop();
+        join(threads.view);
+        self.group.stop();
+        let result = join(threads.group);
+        // The coordinator stops when its links close.
+        join(threads.coordinator);
+        result
+    }
+}
+
+/// Stops the roles of a cluster that was not stopped. Their threads stop on their own.
+impl Drop for LocalCluster {
+    fn drop(&mut self) {
+        if self.threads.is_some() {
+            self.view.stop();
+            self.group.stop();
+        }
+    }
+}
+
+fn join<T>(thread: JoinHandle<T>) -> T {
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// The links of a view server in one process. It knows one worker group.
+struct LocalConnect {
+    coordinator: Sender<Accept>,
+    group: GroupHandle,
+}
+
+impl Connect for LocalConnect {
+    fn control(&self) -> io::Result<ControlClient> {
+        let (client, server) = channel::unbounded();
+        self.coordinator
+            .send(Accept::Control(server))
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::NotConnected, "the coordinator is stopped")
+            })?;
+        Ok(client)
+    }
+
+    fn rows(&self, address: &str, hello: RowHello) -> io::Result<RowClient> {
+        if address != ROW_ADDRESS {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no worker group has the address {address:?}"),
+            ));
+        }
+        let (client, server) = channel::bounded(ROW_LINK_CAPACITY);
+        if !self.group.attach(hello, server) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the worker group is stopped",
+            ));
+        }
+        Ok(client)
+    }
+}

@@ -24,6 +24,7 @@ diff-table-view = { path = "crates/view" }
 # Third-party crates: every version is set here once.
 arrow-array = "60.2"
 arrow-buffer = "60.2"
+arrow-cast = { version = "60.2", default-features = false }
 arrow-ipc = "60.2"
 arrow-schema = "60.2"
 bytes = "1.12"

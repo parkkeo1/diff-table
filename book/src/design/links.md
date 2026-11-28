@@ -10,6 +10,10 @@ In one process, a link is a pair of flume channels, and no code encodes the mess
 
 Between processes, a **transport** connects the channels of each end to a TCP connection. The transport encodes each message into a frame, sends it, and decodes it into the same message at the other end. So the code of the roles is the same in one process and in many. Only the transport changes.
 
+Each role runs on a thread that waits on all its links at once, gives each message to the role, and sends what the role answers. The thread reads its links itself. So a role that reads slowly fills its bounded links, such as its row links, and the other end holds back.
+
+A view server opens its links through a **connector**. The connector opens a control link to the coordinator, and a row link to the address of each worker group. In one process, the connector makes channels and gives the worker group its end. Between processes, it opens TCP connections. `LocalCluster` runs a coordinator, one worker group, and one view server in one process in this way.
+
 ## The three links
 
 A cluster has three kinds of link.

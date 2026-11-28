@@ -18,6 +18,16 @@ diff-table-data = { workspace = true }
 diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }
 diff-table-view = { workspace = true }
+flume = { workspace = true }
+rustc-hash = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+arrow-array = { workspace = true }
+arrow-cast = { workspace = true }
+arrow-ipc = { workspace = true }
+proptest = { workspace = true }
 
 [lints]
 workspace = true
