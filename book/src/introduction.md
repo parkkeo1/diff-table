@@ -6,14 +6,19 @@ The usual way to keep a view current is to compute it again, for example by poll
 
 Live views over trading data are a good example. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made. The [demo](./start/demo.md) is a small version of this.
 
-Under the hood, diff-table runs on [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental part: when an input changes, it works out how each output changes, without computing the whole output again. diff-table adds what you need to build an application on top:
+diff-table is built on [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental part: when an input changes, it computes how each output changes, without computing the whole output again.
 
-- Tables with typed columns, stored in a compact row format.
-- Views that you build from plans in the style of [Polars], and that you can add and remove while the system runs.
-- Roles that run the computation, coordinate it, and serve clients, in one process or in many.
-- A client protocol that any language can use, and a client library in Rust.
+diff-table is a library, not a standalone application. You use it in your own Rust application, which provides the data sources, runs the cluster, and serves clients.
 
-So diff-table is a library for building these applications, not an application you install and run. Your own program brings the data in, runs the cluster, and serves clients, and it owns its runtime, configuration, and deployment. The demo is one such program, and the [FAQ](./faq.md#why-doesnt-the-library-have-a-runtime-or-config-files) explains why.
+## Features
+
+- **Incremental views.** Filters, projections, aggregations, sorts, pages, and lookup joins, defined with plans in the style of [Polars].
+- **Live updates.** A client gets a snapshot of a view, then only the rows that change at each tick.
+- **Parameters.** One view serves many viewers with different filters or page ranges, and they share its computation.
+- **Shared work.** Views can read published views, and two clients that define the same plan share one view.
+- **One process or many.** The same code runs a cluster in one process or across machines over TCP.
+- **Client protocol.** ConnectRPC over HTTP, with rows in the Arrow format, for clients in any language. A Rust client is included.
+- **Fault isolation.** A view that fails is removed on its own, and a slow client loses only its own session.
 
 ## Who This Book Is For
 

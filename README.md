@@ -11,7 +11,17 @@ diff-table lets you define views over fast-changing data, with filters, joins, a
 
 diff-table updates each view from the changes to its inputs rather than recomputing it, and clients watching the same view share one copy of it. It's meant for live dashboards and UIs, where many users watch the same data, or views derived from it.
 
-diff-table is a library for building those applications, not one you install and run. Your own program brings the data in, runs the cluster, and serves clients, and the demo below is one example.
+diff-table is a library, not a standalone application. You use it in your own Rust application, which provides the data sources, runs the cluster, and serves clients.
+
+## Features
+
+- **Incremental views.** Filters, projections, aggregations, sorts, pages, and lookup joins, defined with plans in the style of Polars.
+- **Live updates.** A client gets a snapshot of a view, then only the rows that change at each tick.
+- **Parameters.** One view serves many viewers with different filters or page ranges, and they share its computation.
+- **Shared work.** Views can read published views, and two clients that define the same plan share one view.
+- **One process or many.** The same code runs a cluster in one process or across machines over TCP.
+- **Client protocol.** ConnectRPC over HTTP, with rows in the Arrow format, for clients in any language. A Rust client is included.
+- **Fault isolation.** A view that fails is removed on its own, and a slow client loses only its own session.
 
 ## Status
 
