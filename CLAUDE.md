@@ -4,6 +4,8 @@ diff-table is a library for building, orchestrating, and running live, ticking t
 
 Read [`STATUS.md`](STATUS.md) for the goals, the approach, and the order of the work. Do the steps of its plan in order. When you finish a step, check it off, and update the file when a decision changes.
 
+Keep STATUS.md under 80 lines. It holds the goals, the decisions that a reader cannot see in the code or the book, the open limits, and the plan. Write each entry as one or two sentences. Do not tell the story of a step, and do not record a decision that is clear from the code. When a step is done, check it off, and remove its notes unless a later step needs them. Put the design in the book, not in STATUS.md.
+
 ## Docs
 
 The book in `book/` is the documentation of diff-table: its features, concepts, and design. Rustdoc is the API reference. Use the terms of the book with the meanings there, and define each new term in bold where it first appears. When a design changes, update the book in the same commit.
