@@ -43,12 +43,8 @@ The Rust code of the client protocol is generated from the `.proto` files and co
 
 ## License
 
-diff-table is licensed under either of the [Apache License, Version 2.0][apache] or the [MIT license][mit], at your option.
-
-Unless you explicitly state otherwise, any contribution that you intentionally submit for inclusion in diff-table, as defined in the Apache-2.0 license, is dual licensed as above, without any additional terms or conditions.
+[MIT](https://github.com/parkkeo1/diff-table/blob/main/LICENSE)
 
 [book]: https://parkkeo1.github.io/diff-table/
 [quick-start]: https://parkkeo1.github.io/diff-table/start/quick-start.html
 [Buf CLI]: https://buf.build/docs/cli/
-[apache]: https://github.com/parkkeo1/diff-table/blob/main/LICENSE-APACHE
-[mit]: https://github.com/parkkeo1/diff-table/blob/main/LICENSE-MIT

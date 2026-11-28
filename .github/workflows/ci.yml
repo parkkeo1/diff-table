@@ -8,9 +8,9 @@ on:
     branches: [main]
     # Changes to the Markdown files at the repo root (README, STATUS, CLAUDE) do not start a
     # run. `*` does not match `/`, so the chapters of the book still start one.
-    paths-ignore: ["*.md", "LICENSE-*", ".claude/**", ".agents/**"]
+    paths-ignore: ["*.md", "LICENSE", ".claude/**", ".agents/**"]
   pull_request:
-    paths-ignore: ["*.md", "LICENSE-*", ".claude/**", ".agents/**"]
+    paths-ignore: ["*.md", "LICENSE", ".claude/**", ".agents/**"]
   workflow_dispatch:
 
 concurrency:
