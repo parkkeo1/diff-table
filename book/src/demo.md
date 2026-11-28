@@ -1,0 +1,42 @@
+# The demo
+
+The crate `diff-table-demo` in `apps/demo` shows how an application puts diff-table together. It has a simulated options market, four views of it, and a dashboard in the terminal.
+
+## The market
+
+The market is two source kinds, `orders` and `greeks`. About 2,000 new orders arrive each second, on the contracts of ten well-known underlyings. Each order goes from `open` to `partial` and `filled`, or to `cancelled`, and it goes away two minutes after its last change. The `greeks` table has the quote and the greeks of each contract in a fixed grid, and the market prices the grid again each second.
+
+Each worker makes its own part of both tables, with no messages between workers. The key of each order names its worker, and each contract belongs to the worker of the hash of its name. The price of each underlying is a function of the time, so every worker uses the same prices. So the market keeps the source contract in one process or in many, and a new generation makes its rows again from the clock.
+
+## One process
+
+`diff-table-demo` runs every role in one process, serves the client protocol on `127.0.0.1:8080`, and shows the dashboard:
+
+```sh
+cargo run --release -p diff-table-demo --bin diff-table-demo
+```
+
+Press `q` to quit. With `--headless`, the demo serves clients and prints its logs, with no dashboard.
+
+## Many processes
+
+The binary `diff-table` runs one role in each process. This example runs a cluster of two worker groups on one machine. Start each command in a terminal of its own:
+
+```sh
+diff-table coordinator --groups 2
+diff-table worker --group 0 --rows 127.0.0.1:7100 --timely 127.0.0.1:7200
+diff-table worker --group 1 --rows 127.0.0.1:7101 --timely 127.0.0.1:7201
+diff-table view-server --listen 127.0.0.1:8080
+diff-table dashboard --url http://127.0.0.1:8080
+```
+
+On many machines, bind each listener to an interface that the other machines can reach. Give the address where they reach it with `--row-address`, `--timely-address`, or `--url`.
+
+## The views
+
+The dashboard defines four views:
+
+1. **Risk by symbol.** A lookup join of each order to the greeks of its contract, and then the net delta and vega of the fills of each symbol.
+2. **Exchanges.** The orders, the fill rate, and the cancels of each exchange.
+3. **Latest fills.** The newest fills, with the mark and the delta of each contract.
+4. **Largest resting limit orders.** The open limit orders with the most premium left to fill.

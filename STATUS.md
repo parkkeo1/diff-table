@@ -29,7 +29,8 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Versions.** Every crate has `publish = false` until the implementation is complete. We pin `differential-dataflow = "=0.26.1"`, because our trace layout uses its internal traits.
 - **CI** is one GitHub Actions job inside the free tier: fmt, clippy, and tests, with a cache, a timeout, and cancelled older runs.
 - **Tests** for many processes run every role in one test process, on loopback TCP.
-- **Apps.** `diff-table-demo` runs every role in one process with a ratatui TUI. The `diff-table` binary has the subcommands `coordinator`, `worker`, and `view-server`. The demo data is the prototype's `orders` and `greeks`, with a live lookup join.
+- **Apps.** `apps/demo` (`diff-table-demo`, not published) holds the market, the views, and the ratatui dashboard. Its binary `diff-table-demo` runs every role in one process. Its binary `diff-table` has the subcommands `coordinator`, `worker`, `view-server`, and `dashboard`. The dashboard always uses the Rust client over the protocol, so there is one code path.
+- **The market is a source kind, not a feed.** Each worker makes its own orders (the key names the worker) and prices the grid contracts that hash to it. Prices are a seeded mean-reverting walk over wall-clock seconds, so all processes agree. A feed per process would block in a cluster of many groups, because no local worker reads the other groups' partitions. Greeks cover a fixed grid (10 underlyings × expiries × 31 strikes × 2), not only live contracts as in the prototype.
 - **Rows on workers.** Keys sit in one flat buffer, and each row is an `Arc<[u8]>` that trace batches share. A flat buffer for rows needed 2.7 times the peak memory, and `Rc` rows were no faster (upsert bench, step 6).
 
 ## Open limits
@@ -69,6 +70,6 @@ Do the steps in order. Each step ports its tests and updates the book. Run the c
 - [x] 0–10. The workspace, CI, the book, `diff-table-data`, `diff-table-plan`, `diff-table-link`, `diff-table-compute`, `diff-table-coordinator`, `diff-table-view`, `LocalCluster` with the oracle test, and built-in dataflows.
 - [x] 11. **The client protocol.** The `.proto` files in `diff-table-api` with the plan round-trip test, the axum router in `diff-table-server`, and `diff-table-client`.
 - [x] 12. **Many processes.** The TCP transport, `diff_table::net`, the timely mesh, and the tests on loopback TCP (the oracle runs there too). Fixed two old races that the TCP tests found: an early row link, and a viewport that moves in a tick that changed its old rows.
-- [ ] 13. **The apps.** The `orders` and `greeks` generator as a source kind, the demo with the TUI, the `diff-table` binary, and the TUI binary.
+- [x] 13. **The apps.** The market source kinds, the views, the dashboard, both binaries, an end-to-end test of the views, and a book chapter. Checked by hand: four processes on loopback, and the headless demo. The dashboard's drawing has no test.
 - [ ] 14. **Benchmarks.** Port the suites, check the scale targets of the book, and measure the link formats.
 - [ ] 15. **Final audit.** Fresh subagents audit all code and tests against rust-skills, the API Guidelines, and our rules, and all prose against the writing rules of this project and of the user. The main agent checks each finding for false positives, and then we fix and audit again.
