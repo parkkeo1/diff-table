@@ -2,15 +2,15 @@
 
 Clients talk to a view server with [ConnectRPC], which runs over HTTP/1.1 and HTTP/2, and in browsers. This page describes the calls and messages. For how to use them, see [Clients](../guide/clients.md).
 
-## Crates
+## Features
 
-| Crate | Contents |
-|---|---|
-| `diff-table-api` | The `.proto` files, under `diff_table/v1`, and the Rust code generated from them |
-| `diff-table-server` | Serves the protocol for one view server, as an axum router |
-| `diff-table-client` | The Rust client |
+| Feature | Module | Contents |
+|---|---|---|
+| `protocol` | `diff_table::protocol` | The messages and the Connect service, generated from the `.proto` files |
+| `server` | `diff_table::server` | Serves the protocol for one view server, as an axum router |
+| `client` | `diff_table::client` | The Rust client |
 
-Building `diff-table-api` runs the [Buf CLI], so you need `buf` on your `PATH`.
+The `.proto` files ship with the crate, under `proto/diff_table/v1`. The Rust code generated from them ships too, so building diff-table doesn't need a protobuf compiler. The `client` feature doesn't turn on the default `cluster` feature, so a client builds without timely and differential dataflow.
 
 ## Calls
 
@@ -48,7 +48,7 @@ Next comes `Status`, which says whether the view server has a live compute sessi
 
 ## Plans
 
-Plans travel as protobuf messages that mirror the plan types in `diff-table-plan` one for one, so anything a Rust plan can say, the protocol can say. A test sends random plans through protobuf and back and checks that they don't change.
+Plans travel as protobuf messages that mirror the plan types in the `plan` module one for one, so anything a Rust plan can say, the protocol can say. A test sends random plans through protobuf and back and checks that they don't change.
 
 The server converts each plan to the Rust types as soon as it arrives, and rejects any plan with a missing field. So the rest of diff-table never sees an incomplete plan, and the Rust types can change between releases while the messages stay compatible with older clients.
 
@@ -72,5 +72,4 @@ Most gRPC and Connect clients cap a message at 4 MiB, and a snapshot can be much
 A stream ends normally only when the client closes it. After `unavailable`, the client should connect again. It gets a new session and fresh snapshots for the viewports it opens.
 
 [ConnectRPC]: https://connectrpc.com
-[Buf CLI]: https://buf.build/docs/cli/
 [Arrow]: https://arrow.apache.org

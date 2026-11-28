@@ -5,7 +5,7 @@ Clients watch views through a _view server_. Each client opens a _session_, defi
 A client can connect in three ways:
 
 - **In the same process**, with `LocalClient`. This is what we used in the [Quick Start](../start/quick-start.md).
-- **Over HTTP from Rust**, with the `diff-table-client` crate.
+- **Over HTTP from Rust**, with the `client` feature.
 - **Over HTTP from any language**, with code generated from the protocol's `.proto` files.
 
 All three send the same requests and get the same events, so let's look at those first.
@@ -47,11 +47,11 @@ When a viewport's parameters change, it keeps its old rows until the new ones ar
 
 ## Serving HTTP
 
-To reach clients outside the process, we serve the protocol with the `diff-table-server` crate. It uses [ConnectRPC], which works over HTTP/1.1, HTTP/2, and in browsers, and it gives us an axum router, so our application owns the runtime, the listener, and any other routes:
+To reach clients outside the process, we serve the protocol with the `server` feature. It uses [ConnectRPC], which works over HTTP/1.1, HTTP/2, and in browsers, and it gives us an axum router, so our application owns the runtime, the listener, and any other routes:
 
 ```rust,no_run
 # async fn run(cluster: diff_table::LocalCluster) -> std::io::Result<()> {
-use diff_table_server::Server;
+use diff_table::server::Server;
 
 let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
 let server = Server::new(cluster.clients().clone(), "http://127.0.0.1:8080");
@@ -63,12 +63,19 @@ Here, we pass `cluster.clients()`, the handle that opens sessions on the view se
 
 ## The Rust Client
 
-On the other end, the `diff-table-client` crate connects over HTTP. Its `connect` function returns a `Client` that sends requests and an `Events` stream, which we can use from different tasks. This loop defines a view, opens a viewport once the answer arrives, and then reads its rows:
+On the other end, the `client` feature connects over HTTP. A program that is only a client can turn off the default features, so it doesn't build the roles of a cluster:
+
+```toml
+[dependencies]
+diff-table = { git = "https://github.com/parkkeo1/diff-table", default-features = false, features = ["client"] }
+```
+
+The `connect` function in `diff_table::client` returns a `Client` that sends requests and an `Events` stream, which we can use from different tasks. This loop defines a view, opens a viewport once the answer arrives, and then reads its rows:
 
 ```rust,no_run
-# async fn run() -> Result<(), diff_table_client::Error> {
+# async fn run() -> Result<(), diff_table::client::Error> {
 use diff_table::plan::{Plan, source};
-use diff_table_client::{Event, ViewportId, connect};
+use diff_table::client::{Event, ViewportId, connect};
 
 let (client, mut events) = connect("http://127.0.0.1:8080").await?;
 let request = client.define(Plan::new("orders", source("orders")), None).await?;
@@ -95,10 +102,11 @@ Unlike `LocalClient`, this client's methods return a `RequestId` for `define` an
 
 ## Other Languages
 
-The `.proto` files are in the `diff-table-api` crate, under `diff_table/v1`. Any language with ConnectRPC or gRPC support can generate a client from them. [The Client Protocol](../reference/protocol.md) describes the calls and messages.
+The `.proto` files ship with the diff-table crate, under [`proto/diff_table/v1`][proto]. Any language with ConnectRPC or gRPC support can generate a client from them. [The Client Protocol](../reference/protocol.md) describes the calls and messages.
 
 ## Slow Clients
 
 Each session has a queue of 1,024 events in the view server. If a client falls so far behind that its queue fills, the view server closes that session rather than let its memory grow, and other sessions aren't affected. The closed session ends its stream with the error `unavailable`. The client should then connect again, which gives it a new session and fresh snapshots.
 
 [ConnectRPC]: https://connectrpc.com
+[proto]: https://github.com/parkkeo1/diff-table/tree/main/crates/diff-table/proto/diff_table/v1

@@ -81,8 +81,8 @@ Here's one that keeps the orders whose first column is at least 10:
 
 ```rust
 use diff_table::compute::base::{BuildContext, BuiltinDataflow, BuiltinInput};
-use diff_table::compute::differential_dataflow::operators::arrange::Arranged;
-use diff_table::compute::timely::dataflow::Scope;
+use diff_table::differential_dataflow::operators::arrange::Arranged;
+use diff_table::timely::dataflow::Scope;
 use diff_table::compute::trace::{Row, RowTrace, Time, arrange_rows};
 use diff_table::data::{Layout, Schema};
 

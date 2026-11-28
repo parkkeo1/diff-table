@@ -28,11 +28,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use diff_table::compute::base::{BaseNodes, BuildContext};
 use diff_table::compute::source::{Built, Records, Source, SourceError, SourceFactory, Upserter};
-use diff_table::compute::timely::dataflow::Scope;
 use diff_table::compute::trace::Time;
 use diff_table::data::{
     Column, DataType, Dictionaries, DictionaryId, Field, RowWriter, Schema, TimeUnit,
 };
+use diff_table::timely::dataflow::Scope;
 
 use model::{Contract, Spot, UNDERLYINGS, expiries, round_to, stable_hash, strikes};
 use orders::{Book, EXCHANGES, Ids, STATUSES, USERS, user};

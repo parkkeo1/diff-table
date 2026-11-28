@@ -1,9 +1,9 @@
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use diff_table_compute::base::BaseNodes;
-use diff_table_link::channel::{self, LinkEnd, RowClient};
-use diff_table_link::{
+use crate::compute::base::BaseNodes;
+use crate::link::channel::{self, LinkEnd, RowClient};
+use crate::link::{
     FromGroup, Generation, GroupId, Member, OutboxConfig, RowHello, SessionId, ToGroup,
 };
 

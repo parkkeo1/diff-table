@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::thread::{self, JoinHandle};
 
-use diff_table_coordinator::{Coordinator, Output};
-use diff_table_link::channel::{ClusterServer, ControlServer};
-use diff_table_link::{ControlRequest, FromGroup, GroupId, SessionId};
+use crate::coordinator::{Coordinator, Output};
+use crate::link::channel::{ClusterServer, ControlServer};
+use crate::link::{ControlRequest, FromGroup, GroupId, SessionId};
 use flume::{Receiver, Selector};
 use rustc_hash::FxHashMap;
 

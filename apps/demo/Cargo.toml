@@ -22,9 +22,7 @@ arrow-array = { workspace = true }
 arrow-cast = { workspace = true }
 axum = { workspace = true, features = ["http1", "http2", "tokio"] }
 clap = { workspace = true }
-diff-table = { workspace = true }
-diff-table-client = { workspace = true }
-diff-table-server = { workspace = true }
+diff-table = { workspace = true, features = ["server", "client"] }
 ratatui = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = { workspace = true }

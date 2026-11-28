@@ -18,7 +18,7 @@ No. You push rows into a [feed](./guide/sources.md#feeds) from your own code, or
 
 ## Why doesn't the library have a runtime or config files?
 
-The library crates are building blocks, so your application owns the rest: its async runtime, configuration, signals, connectors, and where logs and metrics go. The binaries in this repository are examples of such applications, not part of the library.
+diff-table is a library of building blocks, so your application owns the rest: its async runtime, configuration, signals, connectors, and where logs and metrics go. The binaries in this repository are examples of such applications, not part of the library.
 
 ## Can two clusters share results?
 

@@ -114,10 +114,8 @@ fn a_config_with_no_workers_fails_before_anything_starts() {
     use diff_table::net::{WorkerGroup, WorkerGroupConfig};
     use diff_table::{GroupError, LocalCluster, LocalConfig, StartError};
 
-    let config = LocalConfig {
-        workers: 0,
-        ..LocalConfig::default()
-    };
+    let mut config = LocalConfig::default();
+    config.workers = 0;
     let err = LocalCluster::start(config, BaseNodes::new()).expect_err("no workers");
     assert!(matches!(err, StartError::Group(GroupError::NoWorkers)));
 

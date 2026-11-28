@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use diff_table::client::{Event, ViewportId, connect};
 use diff_table::{LocalCluster, LocalConfig};
-use diff_table_client::{Event, ViewportId, connect};
 use diff_table_demo::market::{self, MarketConfig};
 use diff_table_demo::{serve, views};
 
@@ -18,11 +18,9 @@ async fn every_view_of_the_dashboard_gets_rows() {
         warmup: Duration::from_secs(20),
         ..MarketConfig::default()
     });
-    let config = LocalConfig {
-        workers: 2,
-        tick: Duration::from_millis(50),
-        ..LocalConfig::default()
-    };
+    let mut config = LocalConfig::default();
+    config.workers = 2;
+    config.tick = Duration::from_millis(50);
     let cluster = LocalCluster::start(config, base).expect("the cluster starts");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

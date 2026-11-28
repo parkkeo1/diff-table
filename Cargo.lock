@@ -720,34 +720,30 @@ name = "diff-table"
 version = "0.1.0"
 dependencies = [
  "arrow-array",
+ "arrow-buffer",
  "arrow-cast",
  "arrow-ipc",
- "diff-table-compute",
- "diff-table-coordinator",
- "diff-table-data",
- "diff-table-link",
- "diff-table-plan",
- "diff-table-view",
+ "arrow-schema",
+ "axum",
+ "buffa",
+ "bytes",
+ "connectrpc",
+ "differential-dataflow",
  "flume",
+ "futures-util",
+ "http",
+ "metrics",
+ "postcard",
  "proptest",
  "rustc-hash",
- "thiserror",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "diff-table-api"
-version = "0.1.0"
-dependencies = [
- "buffa",
- "connectrpc",
- "diff-table-data",
- "diff-table-plan",
- "proptest",
  "serde",
  "serde_json",
+ "socket2",
  "thiserror",
+ "timely",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -767,29 +763,6 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "diff-table",
- "diff-table-client",
- "diff-table-server",
- "tokio",
-]
-
-[[package]]
-name = "diff-table-client"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-cast",
- "arrow-ipc",
- "arrow-schema",
- "axum",
- "bytes",
- "connectrpc",
- "diff-table",
- "diff-table-api",
- "diff-table-data",
- "diff-table-plan",
- "diff-table-server",
- "http",
- "thiserror",
  "tokio",
 ]
 
@@ -802,47 +775,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "diff-table-compute"
-version = "0.1.0"
-dependencies = [
- "diff-table-data",
- "diff-table-link",
- "diff-table-plan",
- "differential-dataflow",
- "flume",
- "metrics",
- "proptest",
- "rustc-hash",
- "thiserror",
- "timely",
- "tracing",
-]
-
-[[package]]
-name = "diff-table-coordinator"
-version = "0.1.0"
-dependencies = [
- "diff-table-data",
- "diff-table-link",
- "diff-table-plan",
- "metrics",
- "rustc-hash",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "diff-table-data"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "proptest",
- "rustc-hash",
- "serde",
- "thiserror",
-]
-
-[[package]]
 name = "diff-table-demo"
 version = "0.1.0"
 dependencies = [
@@ -852,71 +784,10 @@ dependencies = [
  "axum",
  "clap",
  "diff-table",
- "diff-table-client",
- "diff-table-server",
  "ratatui",
  "tokio",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "diff-table-link"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "diff-table-data",
- "diff-table-plan",
- "flume",
- "postcard",
- "proptest",
- "rustc-hash",
- "serde",
- "socket2",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "diff-table-plan"
-version = "0.1.0"
-dependencies = [
- "diff-table-data",
- "postcard",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "diff-table-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "bytes",
- "connectrpc",
- "diff-table",
- "diff-table-api",
- "futures-util",
- "rustc-hash",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "diff-table-view"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-buffer",
- "arrow-ipc",
- "arrow-schema",
- "bytes",
- "diff-table-data",
- "diff-table-link",
- "diff-table-plan",
- "rustc-hash",
- "thiserror",
- "tracing",
 ]
 
 [[package]]

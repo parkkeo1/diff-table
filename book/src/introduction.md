@@ -29,7 +29,7 @@ diff-table builds on ideas from:
 
 ## Status
 
-diff-table is still under development. This book describes the design that the crates implement, and a few parts of that design don't have code yet. For what the first version can't do yet, see [Limits](./reference/limits.md). For what diff-table doesn't try to do, see the [FAQ](./faq.md).
+diff-table is still under development. This book describes the design that the code implements, and a few parts of that design don't have code yet. For what the first version can't do yet, see [Limits](./reference/limits.md). For what diff-table doesn't try to do, see the [FAQ](./faq.md).
 
 ## How This Book Is Organized
 

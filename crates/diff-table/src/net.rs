@@ -1,7 +1,7 @@
 //! The roles of a cluster on TCP, for a cluster of many processes.
 //!
 //! Each type here runs one role with the same code as [`LocalCluster`](crate::LocalCluster),
-//! but its links go over TCP through [`diff_table_link::tcp`]:
+//! but its links go over TCP through [`crate::link::tcp`]:
 //!
 //! - [`CoordinatorServer`] runs the coordinator. It listens for the cluster links of worker
 //!   groups and the control links of view servers on one address.
@@ -26,12 +26,12 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use diff_table_compute::base::BaseNodes;
-use diff_table_coordinator::{Coordinator, CoordinatorConfig};
-use diff_table_data::Dictionaries;
-use diff_table_link::channel::{ControlClient, RowClient};
-use diff_table_link::frame::LinkKind;
-use diff_table_link::{GroupId, OutboxConfig, RowHello, tcp};
+use crate::compute::base::BaseNodes;
+use crate::coordinator::{Coordinator, CoordinatorConfig};
+use crate::data::Dictionaries;
+use crate::link::channel::{ControlClient, RowClient};
+use crate::link::frame::LinkKind;
+use crate::link::{GroupId, OutboxConfig, RowHello, tcp};
 use flume::Sender;
 
 use crate::StartError;

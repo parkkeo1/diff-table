@@ -11,6 +11,8 @@ diff-table isn't on crates.io yet, so we add it as a git dependency:
 diff-table = { git = "https://github.com/parkkeo1/diff-table" }
 ```
 
+The default features have everything a cluster needs. The `server` and `client` features add the client protocol over HTTP, which [Clients](../guide/clients.md) covers.
+
 Everything we use comes from the `diff_table` crate. Here are the imports for the whole program:
 
 ```rust

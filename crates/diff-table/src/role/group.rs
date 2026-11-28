@@ -12,17 +12,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use diff_table_compute::base::BaseNodes;
-use diff_table_compute::source::SourceError;
-use diff_table_compute::timely;
-use diff_table_compute::{CommandLink, NodeHost, Numbered, RowSender, RowSenderConfig, StopSignal};
-use diff_table_data::{
-    Dictionaries, Dictionary, DictionaryAuthority, DictionaryError, DictionaryId,
-};
-use diff_table_link::channel::{ClusterClient, RowServer};
-use diff_table_link::{
+use crate::compute::base::BaseNodes;
+use crate::compute::source::SourceError;
+use crate::compute::{CommandLink, NodeHost, Numbered, RowSender, RowSenderConfig, StopSignal};
+use crate::data::{Dictionaries, Dictionary, DictionaryAuthority, DictionaryError, DictionaryId};
+use crate::link::channel::{ClusterClient, RowServer};
+use crate::link::{
     FromGroup, Generation, GroupId, Member, OutboxConfig, Report, RequestId, RowHello, ToGroup,
 };
+use crate::timely;
 use flume::{Receiver, Selector, Sender};
 use rustc_hash::FxHashMap;
 

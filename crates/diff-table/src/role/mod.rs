@@ -3,7 +3,7 @@
 //! Each role is a state machine in its own crate. A thread here drives one role. It waits on
 //! all the links of the role with one [`flume::Selector`], and it gives each message to the
 //! role. Then it sends the messages that the role wants to send. A link is a
-//! [`LinkEnd`](diff_table_link::channel::LinkEnd), so the code is the same whether the other
+//! [`LinkEnd`](crate::link::channel::LinkEnd), so the code is the same whether the other
 //! end is in this process or behind a transport.
 //!
 //! A thread reads its links itself, and not through a thread for each link. So a role that
@@ -22,8 +22,8 @@ use std::io;
 /// them.
 pub(crate) const ROW_LINK_CAPACITY: usize = 64;
 
-use diff_table_link::RowHello;
-use diff_table_link::channel::{ControlClient, RowClient};
+use crate::link::RowHello;
+use crate::link::channel::{ControlClient, RowClient};
 
 /// Opens the links of a view server: the control link to the coordinator, and a row link to
 /// each worker group. In one process it makes channels. Between processes, a transport opens

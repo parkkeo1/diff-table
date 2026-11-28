@@ -88,11 +88,9 @@ impl Harness {
     pub fn with_dataflows(workers: usize, dataflows: Vec<Arc<dyn BuiltinDataflow>>) -> Self {
         logs();
         let (base, feed) = base(dataflows);
-        let config = LocalConfig {
-            workers,
-            tick: TICK,
-            ..LocalConfig::default()
-        };
+        let mut config = LocalConfig::default();
+        config.workers = workers;
+        config.tick = TICK;
         let cluster = LocalCluster::start(config, base.clone()).expect("the cluster starts");
         let regions = cluster
             .dictionaries()

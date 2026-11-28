@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use diff_table_link::channel::{ControlClient, RowClient};
-use diff_table_link::{ControlEvent, ControlRequest, GroupAddress, GroupId, RowHello, RowMessage};
-use diff_table_view::{ClientEvent, ClientId, ClientRequest, Hub, Output};
+use crate::link::channel::{ControlClient, RowClient};
+use crate::link::{ControlEvent, ControlRequest, GroupAddress, GroupId, RowHello, RowMessage};
+use crate::view::{ClientEvent, ClientId, ClientRequest, Hub, Output};
 use flume::{Receiver, Selector, Sender, TrySendError};
 use rustc_hash::FxHashMap;
 
@@ -282,8 +282,8 @@ impl<C: Connect> Runtime<C> {
     /// Opens a row link to each worker group, and then gives the session to the hub.
     fn opened(
         &mut self,
-        session: diff_table_link::SessionId,
-        generation: diff_table_link::Generation,
+        session: crate::link::SessionId,
+        generation: crate::link::Generation,
         groups: Vec<GroupAddress>,
     ) {
         let hello = RowHello {

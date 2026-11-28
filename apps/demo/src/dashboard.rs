@@ -8,7 +8,7 @@ use anyhow::Context;
 use arrow_array::RecordBatch;
 use arrow_array::cast::AsArray;
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
-use diff_table_client::{Change, Event, Events, ViewportId, connect};
+use diff_table::client::{Change, Event, Events, ViewportId, connect};
 use ratatui::crossterm::event::{self, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
@@ -101,7 +101,7 @@ fn short(text: &str) -> String {
 }
 
 /// Defines the views and opens a viewport on each.
-async fn open(url: &str) -> anyhow::Result<(diff_table_client::Client, Events, State)> {
+async fn open(url: &str) -> anyhow::Result<(diff_table::client::Client, Events, State)> {
     let (client, mut events) = connect(url)
         .await
         .with_context(|| format!("connect to {url}"))?;

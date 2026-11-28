@@ -20,7 +20,9 @@ use std::time::Duration;
 use diff_table::compute::base::BaseNodes;
 use diff_table::{LocalCluster, LocalConfig};
 
-let config = LocalConfig { workers: 4, tick: Duration::from_millis(250), ..LocalConfig::default() };
+let mut config = LocalConfig::default();
+config.workers = 4;
+config.tick = Duration::from_millis(250);
 let cluster = LocalCluster::start(config, BaseNodes::new())?;
 // ... connect clients, push rows ...
 cluster.stop()?;

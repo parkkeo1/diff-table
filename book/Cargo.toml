@@ -10,9 +10,7 @@ description = "Compiles the code samples of the diff-table book with `cargo test
 
 [dev-dependencies]
 axum = { workspace = true, features = ["http1", "http2", "tokio"] }
-diff-table = { workspace = true }
-diff-table-client = { workspace = true }
-diff-table-server = { workspace = true }
+diff-table = { workspace = true, features = ["server", "client"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
 
 [lints]

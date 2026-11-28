@@ -14,7 +14,7 @@ pub mod market;
 pub mod views;
 
 use diff_table::Clients;
-use diff_table_server::Server;
+use diff_table::server::Server;
 
 /// The build that every process of a cluster must share.
 pub const BUILD: &str = concat!("diff-table-demo ", env!("CARGO_PKG_VERSION"));

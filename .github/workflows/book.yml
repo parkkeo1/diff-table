@@ -1,0 +1,53 @@
+# Builds the book and publishes it to GitHub Pages. Pages and Actions are free for a public
+# repository, and the job runs only when the book changes.
+name: Book
+
+on:
+  push:
+    branches: [main]
+    paths: ["book/**", ".github/workflows/book.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MDBOOK: "0.5.4"
+  MDBOOK_MERMAID: "0.17.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Prebuilt binaries take seconds, and `cargo install` takes minutes.
+      - name: Install mdBook and mdbook-mermaid
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK}/mdbook-v${MDBOOK}-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C "$HOME/bin"
+          curl -sSfL "https://github.com/badboy/mdbook-mermaid/releases/download/v${MDBOOK_MERMAID}/mdbook-mermaid-v${MDBOOK_MERMAID}-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C "$HOME/bin"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Build the book
+        run: mdbook build book
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: book/build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

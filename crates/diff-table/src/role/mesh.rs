@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use diff_table_compute::StopSignal;
-use diff_table_link::{Generation, tcp};
+use crate::compute::StopSignal;
+use crate::link::{Generation, tcp};
 use flume::Receiver;
 
 use super::listen::Listener;

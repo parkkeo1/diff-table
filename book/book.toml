@@ -11,6 +11,8 @@ create-missing = false
 
 [output.html]
 git-repository-url = "https://github.com/parkkeo1/diff-table"
+# The book is served at https://parkkeo1.github.io/diff-table/.
+site-url = "/diff-table/"
 # Mermaid draws the diagrams. `mdbook-mermaid install book` wrote these two files.
 additional-js = ["mermaid.min.js", "mermaid-init.js"]
 

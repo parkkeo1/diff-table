@@ -49,9 +49,21 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # The library builds with each feature alone. A client builds without the cluster.
+      - name: Check the features
+        run: |
+          cargo check -p diff-table --locked --no-default-features
+          cargo check -p diff-table --locked --no-default-features --features client
+          cargo check -p diff-table --locked --no-default-features --features protocol
+          cargo check -p diff-table --locked --features server
+      # The docs build as docs.rs builds them, and a broken link is an error.
+      - name: Docs
+        run: cargo doc -p diff-table --locked --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - name: Check that the generated code is current
         run: |
           cargo run -p diff-table-codegen --locked
-          test -z "$(git status --porcelain crates/api/src/generated)"
+          test -z "$(git status --porcelain crates/diff-table/src/protocol/generated)"
       - name: Check the MSRV
         run: cargo "+$MSRV" check --workspace --all-targets --locked

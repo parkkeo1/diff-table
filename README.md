@@ -16,20 +16,22 @@ The demo runs a simulated options market with a dashboard in your terminal. Pres
 cargo run --release -p diff-table-demo --bin diff-table-demo
 ```
 
-To use diff-table in a project, add it as a git dependency and follow the [Quick Start](book/src/start/quick-start.md):
+To use diff-table in a project, add it as a git dependency and follow the [Quick Start][quick-start]:
 
 ```toml
 [dependencies]
 diff-table = { git = "https://github.com/parkkeo1/diff-table" }
 ```
 
+The default `cluster` feature runs a cluster. The `server` and `client` features add the client protocol over HTTP, and `client` alone builds without the cluster.
+
 ## Documentation
 
-The [book](book/src/introduction.md) covers how to use diff-table and how it works. To read it in a browser, run `cargo install mdbook mdbook-mermaid`, then `mdbook serve book --open`. For the API, run `cargo doc --open`.
+The [book] covers how to use diff-table and how it works. To build it locally, run `cargo install mdbook mdbook-mermaid`, then `mdbook serve book --open`. For the API, run `cargo doc --open`.
 
 ## Development
 
-You'll need Rust 1.88 or newer, and the [Buf CLI] on your `PATH` for the `diff-table-api` crate. CI runs these checks, and `cargo test` also runs the book's code samples:
+You'll need Rust 1.88 or newer. CI runs these checks, and `cargo test` also runs the book's code samples:
 
 ```sh
 cargo fmt --all --check
@@ -37,8 +39,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The Rust code of the client protocol is generated from the `.proto` files and committed. After you change a `.proto` file, run `cargo run -p diff-table-codegen` to generate it again. That needs the [Buf CLI] on your `PATH`.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/parkkeo1/diff-table/blob/main/LICENSE)
 
+[book]: https://parkkeo1.github.io/diff-table/
+[quick-start]: https://parkkeo1.github.io/diff-table/start/quick-start.html
 [Buf CLI]: https://buf.build/docs/cli/

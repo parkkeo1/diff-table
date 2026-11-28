@@ -28,7 +28,7 @@ The target is for an upsert source with 500 columns to take 25 million cell writ
 
 We measure throughput with a feed, so the numbers reflect diff-table alone. A source kind for an external system adds its own costs, like decoding messages.
 
-The `diff-table-bench` crate in `apps/bench` runs these measurements. Its `ingest` suite loads and then updates a feed of a table with the column mix above, either in one process or across worker groups over TCP. A phase ends only when a client sees its last record, so the time covers the whole path from the source to the client. To see its flags, run `cargo bench -p diff-table-bench --bench ingest -- --help`.
+The `diff-table-bench` package in `apps/bench` runs these measurements. Its `ingest` suite loads and then updates a feed of a table with the column mix above, either in one process or across worker groups over TCP. A phase ends only when a client sees its last record, so the time covers the whole path from the source to the client. To see its flags, run `cargo bench -p diff-table-bench --bench ingest -- --help`.
 
 ## Latency
 

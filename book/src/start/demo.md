@@ -1,6 +1,6 @@
 # The Demo
 
-The `diff-table-demo` crate in `apps/demo` is a small but realistic application: a simulated options market, four views over it, and a dashboard that runs in your terminal. It runs in one process or as a cluster of many.
+The `diff-table-demo` package in `apps/demo` is a small but realistic application: a simulated options market, four views over it, and a dashboard that runs in your terminal. It runs in one process or as a cluster of many.
 
 ## The Market
 

@@ -42,15 +42,10 @@ fn main() -> anyhow::Result<()> {
         rate: args.rate,
         ..MarketConfig::default()
     });
-    let cluster = LocalCluster::start(
-        LocalConfig {
-            workers: args.workers,
-            tick: Duration::from_millis(100),
-            ..LocalConfig::default()
-        },
-        base,
-    )
-    .context("start the cluster")?;
+    let mut config = LocalConfig::default();
+    config.workers = args.workers;
+    config.tick = Duration::from_millis(100);
+    let cluster = LocalCluster::start(config, base).context("start the cluster")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

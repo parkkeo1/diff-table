@@ -6,11 +6,11 @@ mod support;
 use std::sync::Arc;
 
 use diff_table::compute::base::{BuildContext, BuiltinDataflow, BuiltinInput};
-use diff_table::compute::differential_dataflow::operators::arrange::Arranged;
-use diff_table::compute::timely::dataflow::Scope;
 use diff_table::compute::trace::{Row, RowTrace, Time, arrange_rows};
 use diff_table::data::{Layout, Schema};
+use diff_table::differential_dataflow::operators::arrange::Arranged;
 use diff_table::plan::{Plan, col, len, source};
+use diff_table::timely::dataflow::Scope;
 use diff_table::view::{ClientEvent, ClientRequest};
 use support::{Harness, orders_schema};
 
