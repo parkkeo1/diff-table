@@ -1,9 +1,10 @@
 //! The worker group thread.
 //!
-//! The thread joins the cluster on its cluster link. For each generation that the coordinator
-//! starts, it starts the timely workers of the group with a row sender, and it passes on the
-//! commands of the coordinator and the reports of the workers. It answers the dictionary
-//! requests of the workers through the coordinator. View servers give it their row links.
+//! [`spawn`] joins the cluster on the cluster link, and then it starts the thread. For each
+//! generation that the coordinator starts, the thread starts the timely workers of the group
+//! with a row sender. It relays the commands of the coordinator and the reports of the
+//! workers. It answers the dictionary requests of the workers through the coordinator. View
+//! servers give it their row links.
 
 use std::io;
 use std::net::TcpListener;
@@ -14,7 +15,7 @@ use std::time::Duration;
 use diff_table_compute::base::BaseNodes;
 use diff_table_compute::source::SourceError;
 use diff_table_compute::timely;
-use diff_table_compute::{ControlLink, NodeHost, Numbered, RowSender, RowSenderConfig, StopSignal};
+use diff_table_compute::{CommandLink, NodeHost, Numbered, RowSender, RowSenderConfig, StopSignal};
 use diff_table_data::{
     Dictionaries, Dictionary, DictionaryAuthority, DictionaryError, DictionaryId,
 };
@@ -395,7 +396,7 @@ impl Runtime {
             mesh: self.mesh.clone(),
             workers,
             tick: start.tick,
-            link: Mutex::new(Some(ControlLink {
+            link: Mutex::new(Some(CommandLink {
                 commands: start.commands,
                 reports,
             })),
@@ -422,7 +423,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Cleans up after the workers of the running generation stop.
+    /// Releases the state of the running generation after its workers stop.
     fn ended(&mut self, result: Result<(), GroupError>) {
         let Some(running) = self.running.take() else {
             return;
@@ -468,8 +469,8 @@ impl Runtime {
         }
     }
 
-    /// Sends a message on the cluster link, if it is open. A closed link comes back from
-    /// `select`, so a failed send needs no action.
+    /// Sends a message on the cluster link, if it is open. If the link is closed, `select`
+    /// reports it, so a failed send needs no action.
     fn send(&self, message: FromGroup) {
         if let Some(cluster) = &self.cluster {
             let _ = cluster.send(message);
@@ -517,8 +518,9 @@ struct Workers {
     mesh: Option<Arc<Mesh>>,
     workers: usize,
     tick: Duration,
-    /// The cluster link of worker 0, which it takes when it starts.
-    link: Mutex<Option<ControlLink>>,
+    /// The command and report channels of worker 0, which it takes when it starts. The group
+    /// thread relays them on the cluster link.
+    link: Mutex<Option<CommandLink>>,
     dictionaries: Arc<Dictionaries>,
     rows: Arc<RowSender>,
     base: BaseNodes,

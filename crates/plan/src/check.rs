@@ -88,7 +88,7 @@ impl TableType {
 }
 
 /// Why a plan is not valid.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ErrorKind {
     /// No source has this name.
@@ -214,7 +214,7 @@ pub enum ErrorKind {
 }
 
 /// A plan error, and the place in the plan where it is.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{at}: {kind}")]
 pub struct PlanError {
     /// The place, such as `group_by.aggs[1]`.
@@ -380,18 +380,22 @@ impl<'a> Checker<'a> {
                 Ok(ty)
             }
             Table::Rename { input, mapping } => {
+                // As in Polars, the mapping applies to the old names all at once, so two
+                // columns can swap their names.
                 let mut ty = self.table(input)?;
-                for (from, to) in mapping {
-                    if from != to && ty.field(to).is_some() {
-                        return Err(ErrorKind::DuplicateName(to.clone())).at(|| "rename".into());
+                for (from, _) in mapping {
+                    if ty.field(from).is_none() {
+                        return Err(ErrorKind::UnknownColumn(from.clone())).at(|| "rename".into());
                     }
-                    let f = ty
-                        .fields
-                        .iter_mut()
-                        .find(|f| &f.name == from)
-                        .ok_or_else(|| ErrorKind::UnknownColumn(from.clone()))
-                        .at(|| "rename".into())?;
-                    f.name.clone_from(to);
+                }
+                for f in &mut ty.fields {
+                    if let Some((_, to)) = mapping.iter().find(|(from, _)| *from == f.name) {
+                        f.name.clone_from(to);
+                    }
+                }
+                let mut seen = std::collections::HashSet::with_capacity(ty.fields.len());
+                if let Some(f) = ty.fields.iter().find(|f| !seen.insert(f.name.as_str())) {
+                    return Err(ErrorKind::DuplicateName(f.name.clone())).at(|| "rename".into());
                 }
                 Ok(ty)
             }

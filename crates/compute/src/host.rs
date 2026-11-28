@@ -31,7 +31,7 @@ use timely::worker::Worker;
 
 use crate::base::{Base, BaseNodes, BuildContext, BuiltinDataflow, BuiltinInput};
 use crate::compiler::{CompileError, InputNode, Output, compile};
-use crate::control::{Control, ControlLink};
+use crate::control::{CommandLink, Control};
 use crate::export::{ExportSpec, export};
 use crate::fault::Fault;
 use crate::measure::Meter;
@@ -133,7 +133,7 @@ struct Hosted {
     fault: Option<(Fault, bool)>,
     /// True for a base node, which never drops.
     base: bool,
-    /// True after a drop. The inputs of the dataflow are closed and its imports are shut down.
+    /// True after a drop. The inputs of the dataflow are closed and its imports are stopped.
     /// It stays until it finishes, because other workers can drop it at a later tick and need
     /// its progress here until then.
     retiring: bool,
@@ -179,7 +179,7 @@ impl NodeHost {
     /// Panics if worker 0 has no link, or if another worker has one.
     pub fn new(
         worker: &mut Worker,
-        link: Option<ControlLink>,
+        link: Option<CommandLink>,
         dictionaries: Arc<Dictionaries>,
         rows: &RowSender,
     ) -> Self {
@@ -599,7 +599,7 @@ impl NodeHost {
         });
     }
 
-    /// Starts to drop a node or an export: it closes the inputs of the dataflow and shuts down
+    /// Starts to drop a node or an export: it closes the inputs of the dataflow and stops
     /// its imports. The dataflow goes when it finishes.
     fn drop_dataflow(&mut self, id: Dataflow) {
         let Some(h) = self.hosted.get_mut(&id) else {
@@ -695,7 +695,7 @@ impl NodeHost {
         self.control.flush();
     }
 
-    /// Closes the bindings inputs and shuts down the imports, so that every dataflow can
+    /// Closes the bindings inputs and stops the imports, so that every dataflow can
     /// finish.
     fn close(&mut self) {
         for h in self.hosted.values_mut() {

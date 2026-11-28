@@ -197,7 +197,8 @@ impl Runtime {
                         .get(&session)
                         .and_then(|id| self.controls.get(id))
                     {
-                        // A closed link comes back from `select`, so the error needs no action.
+                        // If the link is closed, `select` reports it, so the error needs no
+                        // action.
                         let _ = c.link.send(event);
                     }
                 }

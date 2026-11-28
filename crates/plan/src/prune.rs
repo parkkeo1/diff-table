@@ -53,6 +53,7 @@ impl Plan {
     /// # Ok::<(), diff_table_plan::PlanError>(())
     /// ```
     pub fn pruned(&self, catalog: &Catalog) -> Result<Plan, PlanError> {
+        crate::check(self, catalog)?;
         let checker = Checker::new(self, catalog)?;
         Ok(Plan {
             root: table(&self.root, None, &checker)?,

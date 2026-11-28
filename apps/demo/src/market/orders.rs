@@ -70,7 +70,7 @@ enum Next {
     Fill,
     /// A resting limit order fills, waits, or the user cancels it.
     Check,
-    /// The order goes away.
+    /// The market deletes the order.
     Delete,
 }
 

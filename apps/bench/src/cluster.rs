@@ -132,6 +132,10 @@ impl Cluster {
     }
 
     /// Opens a client session, and waits until it is live.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no event comes in time.
     #[must_use]
     pub fn connect(&self) -> Client {
         let inner = match &self.roles {
@@ -228,6 +232,10 @@ impl Client {
 
     /// Opens viewport 0 on the largest `seq` of each category, which [`wait`](Self::wait)
     /// follows. The client keeps the largest of them.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the plan does not define, or if no event comes in time.
     pub fn follow_seq(&mut self) {
         self.open(
             0,
@@ -240,7 +248,11 @@ impl Client {
         );
     }
 
-    /// Takes the events that have come, and returns the largest `seq` so far.
+    /// Takes the events that came, and returns the largest `seq` so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the node fails.
     pub fn poll(&mut self) -> Option<f64> {
         while let Ok(event) = self.inner.events().try_recv() {
             self.apply(&event);

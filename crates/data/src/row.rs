@@ -223,7 +223,7 @@ impl RowWriter {
     ///
     /// Panics if the row has fewer values than columns.
     #[must_use]
-    pub fn finish(&mut self) -> &[u8] {
+    pub fn finish(&self) -> &[u8] {
         assert_eq!(self.next, self.columns, "the row is missing values");
         &self.buf
     }
@@ -777,6 +777,7 @@ fn get_varint(buf: &[u8], mut at: usize) -> (u64, usize) {
             return (v, at);
         }
         shift += 7;
+        assert!(shift < 64, "a varint in a row has more than 10 bytes");
     }
 }
 

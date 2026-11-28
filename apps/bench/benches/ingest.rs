@@ -9,10 +9,10 @@
 //!    and measures the time from each push to the client.
 //!
 //! A phase ends when the client sees a marker record. The suite pushes the marker after the
-//! workers have read every record of the phase, and ticks finish in order. So when the client
-//! sees the marker, every record of the phase has passed the source, the dataflows, the view
-//! server, and the client. The marker adds at most one tick to the time of a phase. The client also holds a viewport on
-//! the view of `--view`, so its cost counts too.
+//! workers read every record of the phase, and ticks finish in order. So when the client sees
+//! the marker, every record of the phase passed the source, the dataflows, the view server,
+//! and the client. The marker adds at most one tick to the time of a phase. The client also
+//! holds a viewport on the view of `--view`, so its cost counts too.
 //!
 //! ```text
 //! cargo bench -p diff-table-bench --bench ingest -- --columns 500 --rows 1000000
@@ -69,7 +69,7 @@ impl View {
     }
 }
 
-/// Measures how fast diff-table takes in a wide table.
+/// Measures how fast diff-table ingests a wide table.
 #[derive(Debug, Parser)]
 struct Args {
     /// The number of columns.
@@ -132,7 +132,7 @@ fn push(
     feed.append(&mut records);
 }
 
-/// Waits until the workers have read every record, then pushes a marker record with `seq` to
+/// Waits until the workers read every record, then pushes a marker record with `seq` to
 /// `key`, and waits until the client sees it.
 fn finish(
     feed: &diff_table::compute::source::Feed,

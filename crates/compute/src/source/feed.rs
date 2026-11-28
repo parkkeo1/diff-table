@@ -1,7 +1,7 @@
 //! The feed: a source node that an application pushes records into.
 //!
 //! [`FeedSource`] is the [`SourceFactory`], and a [`Feed`] is a handle that pushes records to
-//! it from any thread. For example, an application can read a Kafka topic with its own
+//! it from any thread. For example, an application can read a message queue with its own
 //! consumer, decode each message to a row, and push it into a feed. So an application can
 //! ingest data without a source kind of its own. Tests and benchmarks use a feed too.
 //!

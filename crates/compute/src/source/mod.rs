@@ -1,6 +1,6 @@
 //! Source nodes: the nodes that get their rows from outside the graph.
 //!
-//! A source node gets its rows from outside, for example from a Kafka topic, a file, or an
+//! A source node gets its rows from outside, for example from a message queue, a file, or an
 //! application that pushes rows into a [`Feed`]. Each worker holds one part of each source, a
 //! [`Source`]. The part writes its rows into an arrangement of rows by key, which the other
 //! nodes of the graph read.
@@ -26,12 +26,12 @@
 //!    which deletes the key. A row is in the row format of the data crate, with the
 //!    encodings of [`SourceFactory::schema`].
 //! 2. All the records of one key go to the same worker, in the order that they were made. The
-//!    arrangement of a source does not move rows between workers. For example, a Kafka source
-//!    can keep this rule with one worker for each partition. The feed keeps it with a hash of
+//!    arrangement of a source does not move rows between workers. For example, a partitioned
+//!    source can keep this rule with one worker for each partition. The feed keeps it with a hash of
 //!    the key.
 //! 3. [`Source::poll`] takes the records that are ready, and returns. It must not wait for more
-//!    records. A tick ends only when every worker commits, so a wait on one worker holds back
-//!    the data of all the workers.
+//!    records. A tick ends only when every worker commits, so a wait on one worker delays the
+//!    data of all the workers.
 //!
 //! # Example
 //!

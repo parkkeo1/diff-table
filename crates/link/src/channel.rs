@@ -88,7 +88,7 @@ pub fn unbounded<A, B>() -> (LinkEnd<A, B>, LinkEnd<B, A>) {
 }
 
 /// Creates a link where at most `capacity` messages wait in each direction. A send to a full
-/// link waits. A row link is bounded, so a slow view server holds back its outbox.
+/// link waits. A row link is bounded, so a slow view server delays its outbox.
 #[must_use]
 pub fn bounded<A, B>(capacity: usize) -> (LinkEnd<A, B>, LinkEnd<B, A>) {
     let (a_tx, a_rx) = flume::bounded(capacity);

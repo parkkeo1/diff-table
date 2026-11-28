@@ -7,11 +7,10 @@
 //! right row.
 //!
 //! Dictionary IDs are the same in every node, so the output keeps the dictionary columns of
-//! both sides as they are. The prototype turned the dictionary columns of the right side into
-//! bytes.
+//! both sides as they are.
 //!
 //! The rows of every node keep one rule: all the changes to a key reach one worker. A join
-//! makes each output row on the worker of its `on` value, so when the value of a left row
+//! makes each output row on the worker of its `on` value. When the value of a left row
 //! changes, its old and its new output rows are on different workers. So the join sends its
 //! output rows to the worker of the hash of their keys.
 

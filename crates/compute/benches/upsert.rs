@@ -3,7 +3,7 @@
 //! - `ours`: the layout of this crate. Each batch keeps its keys in one buffer, and each row is
 //!   an `Arc<[u8]>` that the batches share. The upserter keeps the keys of a tick in one
 //!   buffer too.
-//! - `arc`: the layout of the prototype. Each key is a `Vec<u8>`, each row is an `Arc<[u8]>`,
+//! - `arc`: a simple layout to compare with. Each key is a `Vec<u8>`, each row is an `Arc<[u8]>`,
 //!   and the upserter makes a `Vec` for each key and row of a tick.
 //!
 //! The run loads `ROWS` rows, then replaces random rows `UPDATES` times, in ticks of `TICK`
@@ -93,7 +93,7 @@ type ArcSpine = ValSpine<Vec<u8>, Arc<[u8]>, u64, i64>;
 type ArcBatcher = ValBatcher<Vec<u8>, Arc<[u8]>, u64, i64>;
 type ArcInput = InputSession<u64, (Vec<u8>, Arc<[u8]>), i64>;
 
-/// The upserter of the prototype: a `Vec` for each record, and `Arc` rows.
+/// A simple upserter to compare with: a `Vec` for each record, and `Arc` rows.
 struct ArcUpserter {
     input: ArcInput,
     trace: TraceAgent<ArcSpine>,

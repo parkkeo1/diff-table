@@ -15,7 +15,7 @@ mod sender;
 pub mod source;
 pub mod trace;
 
-pub use control::{ControlLink, Numbered};
+pub use control::{CommandLink, Numbered};
 pub use host::{NodeHost, StopSignal};
 pub use sender::{RowSender, RowSenderConfig};
 

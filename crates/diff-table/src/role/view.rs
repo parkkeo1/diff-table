@@ -17,7 +17,7 @@ use super::Connect;
 /// The time before the view server tries again to open a compute session that failed to open.
 const RETRY: Duration = Duration::from_millis(100);
 
-/// The number of events that wait for one client. A client that falls this far behind loses
+/// The number of events that wait for one client. A client that lags by this many events loses
 /// its session, so a client that stops reading cannot fill the memory of the view server.
 pub const CLIENT_QUEUE: usize = 1024;
 
@@ -51,8 +51,8 @@ pub struct Clients {
 }
 
 impl Clients {
-    /// Opens a client session. If the view server is stopped, the session gets no events, and
-    /// its requests fail with [`Stopped`].
+    /// Opens a client session. If the view server is stopped, the event channel of the session
+    /// closes at once, and its requests fail with [`Stopped`].
     #[must_use]
     pub fn connect(&self) -> LocalClient {
         let id = self.next_client.fetch_add(1, Ordering::Relaxed);
@@ -336,8 +336,8 @@ impl<C: Connect> Runtime<C> {
                 match output {
                     Output::Control(request) => {
                         if let Some(session) = &self.session {
-                            // A closed link comes back from `select`, so the error needs no
-                            // action.
+                            // If the link is closed, `select` reports it, so the error needs
+                            // no action.
                             let _ = session.control.send(request);
                         }
                     }

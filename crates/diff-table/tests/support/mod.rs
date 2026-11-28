@@ -1,5 +1,5 @@
-//! The test harness: a local cluster with a feed of orders, and a client that keeps the rows
-//! of its viewports as text.
+//! The test harness runs a cluster with a feed of orders, in one process or on loopback TCP.
+//! Its client keeps the rows of its viewports as text.
 
 #![allow(dead_code, reason = "each test file uses a part of the harness")]
 

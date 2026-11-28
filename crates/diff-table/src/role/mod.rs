@@ -1,14 +1,14 @@
 //! The threads that run the roles of a cluster on their links.
 //!
-//! Each role is a state machine in its own crate. A thread here drives one role: it waits on
-//! all the links that the role holds with one [`flume::Selector`], gives each message to the
-//! role, and sends the messages that the role wants to send. A link is a
+//! Each role is a state machine in its own crate. A thread here drives one role. It waits on
+//! all the links of the role with one [`flume::Selector`], and it gives each message to the
+//! role. Then it sends the messages that the role wants to send. A link is a
 //! [`LinkEnd`](diff_table_link::channel::LinkEnd), so the code is the same whether the other
 //! end is in this process or behind a transport.
 //!
 //! A thread reads its links itself, and not through a thread for each link. So a role that
-//! reads slowly holds back a bounded link, such as a row link, and only the links that the
-//! role holds can wake it.
+//! reads slowly delays a bounded link, such as a row link, and only the links of the role can
+//! wake it.
 
 pub(crate) mod coordinator;
 pub(crate) mod group;

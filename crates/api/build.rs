@@ -8,7 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=buf.yaml");
     let mut buffa = CodeGenConfig::default();
     // The default of connectrpc. Messages with serde derives compile whether or not another
-    // crate turns on the `json` feature of connectrpc.
+    // crate enables the `json` feature of connectrpc.
     buffa.generate_json = true;
     // `bytes` fields are `bytes::Bytes`, so the rows of one change go to many clients with
     // no copy.

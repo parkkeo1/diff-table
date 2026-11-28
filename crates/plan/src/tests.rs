@@ -347,6 +347,20 @@ fn with_columns_replaces_columns_and_rename_and_drop_work() {
         10,
         "10 source columns, one added, one dropped"
     );
+
+    // The mapping applies all at once, so two columns can swap their names.
+    let swapped = source("events").rename([("id", "category"), ("category", "id")]);
+    let ty = check(&view(swapped), &catalog()).expect("valid");
+    assert_eq!(ty.field("id").expect("field").dtype, DataType::String);
+    assert_eq!(ty.fields[0].name, "category");
+    assert_eq!(
+        err(source("events").rename([("nope", "id")])).kind,
+        ErrorKind::UnknownColumn("nope".into())
+    );
+    assert_eq!(
+        err(source("events").rename([("id", "category")])).kind,
+        ErrorKind::DuplicateName("category".into())
+    );
 }
 
 #[test]

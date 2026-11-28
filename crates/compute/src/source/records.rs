@@ -5,9 +5,9 @@ use crate::trace::Row;
 /// Records for an upsert source, in order. Each record is a key and its new row, or a key
 /// with no row, which deletes the key.
 ///
-/// The keys are in one buffer. Each row is already a [`Row`], the form in which the
-/// arrangement keeps it, so a record has one allocation, and it can move between threads and
-/// into the arrangement with no copy.
+/// The keys are in one buffer. Each row is already a [`Row`], the form that the arrangement
+/// keeps. So a record has one allocation, and it moves between threads and into the
+/// arrangement with no copy.
 ///
 /// # Example
 ///

@@ -1,4 +1,4 @@
-//! Events of the view server to the messages of the client protocol.
+//! Converts the events of a view server to the messages of the client protocol.
 
 use bytes::Bytes;
 use diff_table::link::{NodeSchema, Time};

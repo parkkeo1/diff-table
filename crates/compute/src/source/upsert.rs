@@ -2,9 +2,9 @@
 //!
 //! An [`Upserter`] owns a differential input and its arrangement by key. A source pushes
 //! `(key, Some(row))` to replace the row of a key, or `(key, None)` to delete the key. At the
-//! end of a tick, [`Upserter::commit`] keeps only the latest record of each key, finds the
-//! current row of the key in the arrangement, and sends the change from the old row to the new
-//! row. Views read the same arrangement, so the rows have no second copy.
+//! end of a tick, [`Upserter::commit`] keeps only the latest record of each key. It finds the
+//! current row of the key in the arrangement, and it sends the change from the old row to the
+//! new row. Views read the same arrangement, so the rows have no second copy.
 //!
 //! The arrangement does not move rows between workers. Each worker holds the keys that its
 //! part of the source reads, so all the records of a key must go to the same worker, as the

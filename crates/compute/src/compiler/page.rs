@@ -614,10 +614,10 @@ struct Held {
 /// The first stage of [`page`]: the changes to the top rows of each partition on this worker.
 ///
 /// It sends each row as `show` makes it, with its sort key as its key. Each change to a row
-/// keeps the sent rows equal to the top `offset + len` rows: a row that enters the top pushes
-/// out its last row, and a row that leaves lets the next one in. So a change costs
-/// O(log n + (offset + len) / CHUNK), and the stage keeps no copy of what it sent. `bindings`
-/// has all the bindings on every worker.
+/// keeps the sent rows equal to the top `offset + len` rows. A row that enters the top
+/// removes the last row, and a row that leaves lets the next one in. So a change costs
+/// O(log n + (offset + len) / CHUNK), and the stage keeps no copy of what it sent.
+/// `bindings` has all the bindings on every worker.
 fn local_tops<'s, S>(
     rows: StreamVec<'s, Time, differential_dataflow::trace::SpanOf<RowTrace>>,
     bindings: StreamVec<'s, Time, BindingUpdate>,

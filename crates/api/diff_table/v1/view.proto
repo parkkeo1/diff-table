@@ -39,7 +39,9 @@ message ListResponse {}
 
 message DefineRequest {
   uint64 session = 1;
+  // A number that the client picks. The answer, `Defined` or `Error`, has the same number.
   uint64 request = 2;
+  // The plan of the node. The view server refuses a plan with a missing field.
   Plan plan = 3;
   // The name to publish the node under, if any.
   optional string name = 4;
@@ -49,6 +51,7 @@ message DefineResponse {}
 
 message ReleaseRequest {
   uint64 session = 1;
+  // A node that this session defined. Its viewports stay open.
   uint64 node = 2;
 }
 
@@ -124,13 +127,17 @@ message Catalog {
 }
 
 message CatalogNode {
+  // The name of the node in the catalog.
   string name = 1;
   NodeSchema schema = 2;
 }
 
 message Defined {
+  // The number of the define request.
   uint64 request = 1;
+  // The ID of the node, for `Open` and `Release`.
   uint64 node = 2;
+  // The published name of the node, if it has one.
   optional string name = 3;
   NodeSchema schema = 4;
 }
@@ -140,19 +147,24 @@ message NodeSchema {
   repeated Field fields = 1;
   // True if the order of the keys is the order of the rows.
   bool ordered = 2;
+  // The parameters of the plan of the node, in order.
   repeated ParamDef params = 3;
 }
 
 // A request failed.
 message Error {
+  // The number of the request, for a `List` or `Define` request.
   optional uint64 request = 1;
+  // The viewport of the request, for an `Open`, `Set`, or `Close` request.
   optional uint32 viewport = 2;
+  // What went wrong.
   string message = 3;
 }
 
 // A node failed. Its viewports are closed, and the session does not hold it any more.
 message Failed {
   uint64 node = 1;
+  // Why the node failed.
   string reason = 2;
 }
 
@@ -167,6 +179,7 @@ message Change {
   // The parameter values of the viewport, in the order of the parameters. They come in the
   // first part of the first snapshot of a node with parameters, and after the values change.
   optional Params params = 2;
+  // True in the first part of a snapshot.
   bool snapshot = 3;
   // Keys of rows to remove, as an Arrow IPC stream with the one column `__key`. Empty if none.
   bytes removed = 4;

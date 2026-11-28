@@ -322,8 +322,20 @@ impl Table {
 
     /// Returns `self.sort(by, descending)`. `descending` has one entry for each key, or one
     /// entry for all the keys. Nulls come first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `descending` has more than one entry, but not one for each key. Polars raises
+    /// an error in this case.
     #[must_use]
     pub fn sort(self, by: impl IntoIterator<Item = Expr>, descending: &[bool]) -> Self {
+        let by: Vec<Expr> = by.into_iter().collect();
+        assert!(
+            descending.len() <= 1 || descending.len() == by.len(),
+            "sort has {} keys and {} descending flags",
+            by.len(),
+            descending.len()
+        );
         let by = by.into_iter().enumerate().map(|(i, expr)| {
             let descending = descending
                 .get(i)

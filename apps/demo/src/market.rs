@@ -2,8 +2,8 @@
 //!
 //! The data is synthetic, but it looks like a real options market. New orders arrive at a
 //! steady rate, on the contracts of ten well-known underlyings. Each order goes from `open` to
-//! `partial` and `filled`, or to `cancelled`. An order goes away two minutes after its last
-//! change. At start, each worker makes three minutes of history, so the table is full soon.
+//! `partial` and `filled`, or to `cancelled`. The market deletes an order two minutes after its
+//! last change. At start, each worker makes three minutes of history, so the table is full soon.
 //!
 //! The `greeks` table has one row for each contract of a fixed grid: the underlying price, the
 //! quote, and the greeks, by Black-Scholes. The market prices the grid again each second.

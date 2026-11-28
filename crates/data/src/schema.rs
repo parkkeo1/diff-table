@@ -147,9 +147,27 @@ impl Column {
 }
 
 /// The columns of a row, in order.
+///
+/// A schema that arrives from another process goes through the checks of [`Schema::new`]
+/// too, so every schema is valid.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "SchemaColumns")]
 pub struct Schema {
     columns: Vec<Column>,
+}
+
+/// The form of a [`Schema`] on the wire, before its checks.
+#[derive(Deserialize)]
+struct SchemaColumns {
+    columns: Vec<Column>,
+}
+
+impl TryFrom<SchemaColumns> for Schema {
+    type Error = SchemaError;
+
+    fn try_from(raw: SchemaColumns) -> Result<Self, SchemaError> {
+        Self::new(raw.columns)
+    }
 }
 
 impl Schema {
@@ -260,6 +278,12 @@ mod tests {
             Err(SchemaError::Encoding { .. })
         ));
         let twice = vec![Column::new(price.clone()), Column::new(price)];
+        // Postcard writes a struct of one field as the field, so these bytes are a schema.
+        let bytes = postcard::to_allocvec(&twice).expect("encodes");
+        assert!(
+            postcard::from_bytes::<Schema>(&bytes).is_err(),
+            "a schema from the wire gets the same checks"
+        );
         assert_eq!(
             Schema::new(twice),
             Err(SchemaError::Duplicate("price".to_string()))

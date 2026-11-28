@@ -33,12 +33,12 @@ use crate::trace::Time;
 /// A command with its number.
 pub type Numbered = (u64, Command);
 
-/// The end of the cluster link that worker 0 holds: the commands of the coordinator, in the
-/// order of their numbers, and the reports of all the workers.
+/// The command and report channels of worker 0: the commands of the coordinator, in the order
+/// of their numbers, and the reports of all the workers.
 ///
-/// The worker group bridges these channels to its cluster link.
+/// The worker group relays these channels to its cluster link.
 #[derive(Debug)]
-pub struct ControlLink {
+pub struct CommandLink {
     /// The commands, with their numbers.
     pub commands: flume::Receiver<Numbered>,
     /// The reports.
@@ -86,7 +86,7 @@ impl Control {
     /// # Panics
     ///
     /// Panics if worker 0 has no link, or if another worker has one.
-    pub(crate) fn build(worker: &mut Worker, link: Option<ControlLink>) -> Self {
+    pub(crate) fn build(worker: &mut Worker, link: Option<CommandLink>) -> Self {
         assert_eq!(
             link.is_some(),
             worker.index() == 0,
@@ -96,7 +96,7 @@ impl Control {
         let queue = Rc::new(RefCell::new(VecDeque::new()));
         let delivered = ProbeHandle::new();
         let (commands_in, reports_out) = match link {
-            Some(ControlLink { commands, reports }) => (Some(commands), Some(reports)),
+            Some(CommandLink { commands, reports }) => (Some(commands), Some(reports)),
             None => (None, None),
         };
         let (commands, reports) = worker.dataflow::<Time, _, _>(|scope| {
@@ -226,7 +226,7 @@ mod tests {
         let workers = 3;
         let (commands_tx, commands) = flume::unbounded();
         let (reports, reports_rx) = flume::unbounded();
-        let link = std::sync::Mutex::new(Some(ControlLink { commands, reports }));
+        let link = std::sync::Mutex::new(Some(CommandLink { commands, reports }));
         for seq in 0..5 {
             commands_tx
                 .send((seq, Command::Drop(Dataflow::Node(NodeId::new(seq)))))

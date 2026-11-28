@@ -33,10 +33,10 @@ impl Default for OutboxConfig {
 ///
 /// A worker group pushes each message into the outbox, and its transport pops them as fast as
 /// the view server reads them. While the view server keeps up, a message goes out as it came
-/// in, with no work. While it falls behind, the outbox merges what waits:
+/// in, with no work. While it lags, the outbox merges what waits:
 ///
-/// - It merges the waiting batches of an export into new batches. The diffs of the same key, row,
-///   and time add up, and a change whose diffs add up to zero goes away.
+/// - It merges the waiting batches of an export into new batches. It sums the diffs of the
+///   same key, row, and time, and it drops a change whose diffs sum to zero.
 /// - It keeps only the latest progress of each export.
 ///
 /// So the outbox holds about one entry for each row of the subscriptions, not one entry for

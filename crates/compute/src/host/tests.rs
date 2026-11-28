@@ -149,7 +149,7 @@ impl Group {
         );
         let (commands, commands_rx) = flume::unbounded();
         let (reports_tx, reports) = flume::unbounded();
-        let link = Mutex::new(Some(ControlLink {
+        let link = Mutex::new(Some(CommandLink {
             commands: commands_rx,
             reports: reports_tx,
         }));

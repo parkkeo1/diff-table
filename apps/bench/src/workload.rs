@@ -1,9 +1,9 @@
 //! The wide table of the benchmarks, with the mix of columns in the book.
 //!
-//! The table `wide` has `seq`, a float that counts the records, then `category`, a string
-//! with 64 distinct values, then the other columns in this mix: half floats, a fifth
-//! integers, a fifth strings with few values, a twentieth strings with many values, and the
-//! rest lists of floats. About 10% of the values of the other columns are null.
+//! The table `wide` starts with `seq`, a float that counts the records. Then comes `category`,
+//! a string with 64 distinct values. Of the other columns, half are floats and a fifth are
+//! integers. A fifth are strings with few values, a twentieth are strings with many values,
+//! and the rest are lists of floats. About 10% of the values of the other columns are null.
 //!
 //! The rows come from a pool of generated rows. A record copies a row of the pool and writes
 //! its `seq` into the copy. `seq` is the first value of each row, and a float has a fixed

@@ -99,7 +99,7 @@ pub enum EncodeError {
         limit: usize,
     },
     /// Arrow did not build the batch or the stream.
-    #[error("Arrow: {0}")]
+    #[error("the Arrow library did not build the batch or the stream")]
     Arrow(#[from] ArrowError),
 }
 
