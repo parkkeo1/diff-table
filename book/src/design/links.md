@@ -44,6 +44,14 @@ The coordinator answers each define request with the node and its schema. It als
 
 Each worker group opens one cluster link to the coordinator. On it, the worker group joins the cluster, and it learns the addresses of the other worker groups for each generation.
 
+```mermaid
+flowchart LR
+    C["Coordinator"] -->|"numbered commands"| W0["Worker 0"]
+    W0 -->|"control dataflow:<br/>same commands, same order"| W["Every worker"]
+    W -.->|"reports"| W0
+    W0 -.->|"reports"| C
+```
+
 The coordinator sends **commands** to the worker group that holds timely worker 0, and only to that group. Each command has a number, and the numbers have no gaps. A **control dataflow** in every worker copies each command to every worker in the cluster, in the order of the numbers. Timely keeps the order of messages from one worker to another, so every worker applies the same commands in the same order. The control dataflow also carries the **reports** of each worker back to worker 0, which sends them to the coordinator.
 
 The commands build a node, build an export, change the bindings of a node, drop a node or an export, and end a compute session. The reports tell the coordinator when a node or an export is ready and when a node fails. They also give the cost of each node and the end of each tick.
@@ -67,6 +75,23 @@ The messages name the export, not the node. The view server gives each subscript
 ## The path of rows
 
 These steps take the rows of a node to a view server:
+
+```mermaid
+sequenceDiagram
+    participant V as View server
+    participant C as Coordinator
+    participant G as Worker groups
+    V->>C: open a compute session
+    C-->>V: session, generation, row addresses
+    V->>G: open a row link to each group
+    V->>C: subscribe to a node
+    C->>G: command: build an export
+    G->>V: current rows, then progress
+    loop each tick
+        G->>V: changes, then progress
+    end
+```
+
 
 1. The view server opens its compute session, and then it opens a row link to each worker group.
 2. The view server sends a subscribe request to the coordinator.
@@ -92,6 +117,20 @@ When the view server reads slowly, changes wait in the outbox, and the outbox me
 So the outbox holds about one entry for each row of the subscribed nodes, not one entry for each change. If it grows past its limit, the worker group closes the row link. The view server then starts its compute session again, and its clients get new snapshots.
 
 ## The row sender
+
+```mermaid
+flowchart LR
+    subgraph group["Worker group"]
+        W0["Worker"] --> RS["Row sender"]
+        W1["Worker"] --> RS
+        RS --> OA["Outbox A"]
+        RS --> OB["Outbox B"]
+        OA --> TA["Writer thread"]
+        OB --> TB["Writer thread"]
+    end
+    TA -->|"row link"| VA["View server A"]
+    TB -->|"row link"| VB["View server B"]
+```
 
 Each worker group has one **row sender**, which owns the outboxes of its row links. A worker sends its batches to the row sender on a channel with no limit, so it never waits. Each worker sends its rows before its progress on that channel. So when every worker of the group passes a time, the rows of every worker are already in the outbox, and the row sender can add the progress of the group. The row sender also adds the strings of new dictionary IDs before the rows that use them.
 
@@ -137,7 +176,16 @@ Keys and rows are already bytes in the [row format](../overview/data-model.md), 
 
 The workers of all the worker groups form one timely computation, so they also need connections to each other. Timely can open these connections itself. But it binds a new listener for each computation, it waits for a missing process forever, and it cannot tell one computation from the next. So the worker groups open the connections themselves, and they give timely the sockets.
 
-Each worker group listens on its **timely address** for as long as it runs, and it sends the address to the coordinator when it joins. The coordinator puts the members of a generation in a list. For each generation, these things happen:
+Each worker group listens on its **timely address** for as long as it runs, and it sends the address to the coordinator when it joins. The coordinator puts the members of a generation in a list. In this example with three groups, each arrow goes from the group that connects to the group that accepts:
+
+```mermaid
+flowchart RL
+    G1["Group 1"] --> G0["Group 0"]
+    G2["Group 2"] --> G0
+    G2 --> G1
+```
+
+For each generation, these things happen:
 
 1. Group *i* in the list connects to each group before it, and it accepts a connection from each group after it.
 2. Each connection starts with a header that names the generation and the place of the group in the list.

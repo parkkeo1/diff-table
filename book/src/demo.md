@@ -30,7 +30,24 @@ diff-table view-server --listen 127.0.0.1:8080
 diff-table dashboard --url http://127.0.0.1:8080
 ```
 
-Each command has `--help`, which lists its flags and their defaults. On many machines, bind each listener to an interface that the other machines can reach. If the other machines reach it at another address, give that address with `--row-address`, `--timely-address`, or `--url`.
+Each command has `--help`, which lists its flags and their defaults. These commands make this cluster. The labels give the default ports:
+
+```mermaid
+flowchart TB
+    C["coordinator<br/>:7000"]
+    subgraph groups["timely connections on :7200 and :7201"]
+        W0["worker --group 0<br/>rows on :7100"]
+        W1["worker --group 1<br/>rows on :7101"]
+    end
+    V["view-server<br/>:8080"]
+    D["dashboard"]
+    C <--> groups
+    C <--> V
+    groups -->|"row links"| V
+    V <-->|"HTTP"| D
+```
+
+On many machines, bind each listener to an interface that the other machines can reach. If the other machines reach it at another address, give that address with `--row-address`, `--timely-address`, or `--url`.
 
 ## The views
 

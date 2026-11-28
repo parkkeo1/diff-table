@@ -11,3 +11,10 @@ create-missing = false
 
 [output.html]
 git-repository-url = "https://github.com/parkkeo1/diff-table"
+# Mermaid draws the diagrams. `mdbook-mermaid install book` wrote these two files.
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+
+# Turns each `mermaid` code block into a diagram. Install it with
+# `cargo install mdbook-mermaid`.
+[preprocessor.mermaid]
+command = "mdbook-mermaid"

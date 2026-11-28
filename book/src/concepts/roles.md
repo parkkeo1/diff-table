@@ -26,15 +26,22 @@ A single process that runs all three roles is a cluster of one. It uses the same
 
 Your application also owns its signals. To stop a worker group from a signal handler while another thread waits for it, use the handle from `WorkerGroup::stopper`.
 
-```text
-            coordinator
-           /     |     \
-   commands, reports,   sessions
-   dictionaries         (control)
-         /       |       \
- worker group  worker group   view server ──── clients
-         \       |       /
-          rows and progress
+This diagram shows a cluster with two worker groups and one view server. Each arrow is a kind of link, and its label says what the link carries. A cluster can have any number of view servers, and each one has the same links.
+
+```mermaid
+flowchart TB
+    C["Coordinator"]
+    subgraph timely["One timely computation"]
+        G0["Worker group 0"]
+        G1["Worker group 1"]
+    end
+    V["View server"]
+    K["Clients"]
+
+    C <-->|"cluster links:<br/>commands, reports, strings"| timely
+    C <-->|"control link:<br/>plans, subscriptions"| V
+    timely -->|"row links:<br/>rows, progress"| V
+    V <-->|"client protocol"| K
 ```
 
 Clusters do not connect to each other. A cluster reads its data only through its source nodes, so many clusters can read the same external data. A cluster is a unit that groups views, users, and clients. You manage, scale, and monitor each cluster on its own.
@@ -43,7 +50,17 @@ Clusters do not connect to each other. A cluster reads its data only through its
 
 A timely computation cannot lose a worker. So the coordinator runs the cluster in **generations**. A generation is one timely computation of all the worker groups.
 
-The coordinator starts a generation when every worker group joins. When a worker group leaves or fails, the coordinator ends the generation. These things happen next:
+The coordinator starts a generation when every worker group joins. When a worker group leaves or fails, the coordinator ends the generation.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Waiting
+    Waiting --> Running: every worker group joins
+    Running --> Waiting: a worker group leaves or fails
+```
+
+When a generation ends, these things happen next:
 
 1. The other worker groups stop their workers.
 2. The coordinator ends every session, and the view servers connect again.

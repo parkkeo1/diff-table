@@ -24,6 +24,22 @@ A client opens a session with the call `Session`. The view server answers with a
 
 The first event, `Opened`, gives the ID of the session and the address of the view server. A `Status` event tells the client whether the view server has a live compute session. While it does not, the viewports keep their rows, and they get new snapshots when the compute session opens again. The client sends its requests to that address with the unary calls `List`, `Define`, `Release`, `Open`, `Set`, and `Close`. Each request names the session. So a load balancer can spread new sessions over many view servers, and it needs no sticky routing.
 
+This diagram shows the start of a session, a define, and the first rows of a viewport:
+
+```mermaid
+sequenceDiagram
+    participant K as Client
+    participant V as View server
+    K->>V: Session
+    V-->>K: Opened (stream)
+    V-->>K: Status (stream)
+    K->>V: Define (unary)
+    V-->>K: Defined (stream)
+    K->>V: Open (unary)
+    V-->>K: Change, one or more (stream)
+    V-->>K: Tick (stream)
+```
+
 A unary call returns as soon as the view server has the request. The answer comes later on the stream, in the order of the other events. For example, a client that defines a node and then opens a viewport on it gets `Defined` before the first rows of the viewport. `List` and `Define` carry a request number that the client picks, and the answer carries the same number.
 
 ## Rows

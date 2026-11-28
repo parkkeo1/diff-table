@@ -2,6 +2,13 @@
 
 Rows travel from a node to a client's screen through two kinds of session. This chapter explains both, and the path of one change.
 
+```mermaid
+flowchart LR
+    K1["Client"] <-->|"client session"| V["View server"]
+    K2["Client"] <-->|"client session"| V
+    V <-->|"compute session"| C["Coordinator"]
+```
+
 ## Sessions between a view server and the coordinator
 
 A view server talks to the coordinator in a **compute session**. In it, the view server defines plans, subscribes to nodes, and adds and removes bindings. When a compute session ends, the coordinator removes its bindings, its subscriptions, and its holds on nodes.
@@ -27,6 +34,16 @@ A subscription whose snapshot is not ready yet does not hold the time back, and 
 ## The path of a change
 
 Here is what happens to one new record, from the source to the screen:
+
+```mermaid
+flowchart TB
+    S["Source part"] -->|"diffs"| N["View nodes"]
+    N --> E["Export"]
+    E -->|"rows, then progress"| O["Outbox"]
+    O -->|"row link"| St["Store in the view server"]
+    St -->|"Arrow rows"| K["Client"]
+```
+
 
 1. A worker reads the record from its source part. The upsert source turns it into two diffs, which remove the old row and add the new row.
 2. In the same tick, the diffs flow through every view node that reads the source.

@@ -27,6 +27,27 @@ A base node never drops. The code of a built-in dataflow is part of the applicat
 
 The nodes and the links between them form the **graph**, which has no cycles. We call a node that other nodes read an **intermediary node**. This word describes how other nodes use it. It is not a separate kind of node.
 
+This example graph has two source nodes and a built-in dataflow as its base nodes. The view `priced` is an intermediary node, because two other views read it.
+
+```mermaid
+flowchart LR
+    subgraph base["Base nodes"]
+        O["orders<br/>source node"]
+        Q["quotes<br/>source node"]
+        R["risk<br/>built-in dataflow"]
+    end
+    P["priced<br/>view node, published"]
+    T["top_orders<br/>view node"]
+    S["totals<br/>view node"]
+
+    O --> R
+    Q --> R
+    O --> P
+    Q --> P
+    P --> T
+    P --> S
+```
+
 ## Sources
 
 A source node reads its data through a **source kind**. The source kind defines where the data comes from and how to read it. It builds one **source part** on each worker, and each part reads its share of the source's partitions.
