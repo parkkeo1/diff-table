@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/compute", "crates/coordinator", "crates/data", "crates/diff-table", "crates/link", "crates/plan"]
+members = ["book", "crates/compute", "crates/coordinator", "crates/data", "crates/diff-table", "crates/link", "crates/plan", "crates/view"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -19,6 +19,7 @@ diff-table-coordinator = { path = "crates/coordinator" }
 diff-table-data = { path = "crates/data" }
 diff-table-link = { path = "crates/link" }
 diff-table-plan = { path = "crates/plan" }
+diff-table-view = { path = "crates/view" }
 
 # Third-party crates: every version is set here once.
 bytes = "1.12"

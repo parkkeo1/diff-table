@@ -18,6 +18,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Client API shape.** A session is one server-streaming call of events: snapshots, diffs, status, and errors. Viewports change through unary calls. Rows travel as Arrow IPC in `bytes` fields. The first event gives the address of the view server, so a load balancer needs no sticky routing.
 - **A session sees each tick at once.** A view server has one time for all its stores, and it applies tick *t* when every ready subscription passes *t*. So stores need no history. Sessions can wait for each other, but only for the few milliseconds between the progress messages of one tick.
 - **The coordinator is the dictionary authority**, and it keeps its dictionaries across generations. We use no key-value store, because the problem is agreement, not storage.
+- **The hub has one way to get a node:** a define. A plan that only reads a node by its name is that node. A new compute session defines every node again, and a node whose schema changed fails.
 - **Cluster IDs.** A view server picks its own binding IDs and export IDs below 2^32. The coordinator puts the session in the high 32 bits. Row messages carry the export ID, so a view server drops the rows of an old subscription.
 - **Failures.** A broken row link ends the compute session, and the view server opens a new one with new snapshots. A lost worker group ends the generation.
 - **Not yet:** quotas, admission control, auth, and isolation of slow views. The book lists them as known limits.
@@ -30,7 +31,8 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 
 ## Open limits
 
-- **Step 8:** the Arrow encoder needs borrowed reads of values, because `Layout::value` allocates for bytes, lists, and maps.
+- **Step 8:** the hub is done. The Arrow encoder comes next, and it needs borrowed reads of values, because `Layout::value` allocates for bytes, lists, and maps.
+- **Step 14:** a store keeps its own copy of each row, so each changed row allocates once, and snapshots and diffs clone an `Arc` for each row. We measure this before we change it.
 - **Steps 9 and 12:** a view server opens its row links by the addresses in `Opened`. One process needs a registry from addresses to worker group ends.
 - **Step 12:** the TCP transport copies each batch into its frame. Vectored writes can remove the copy.
 - **Step 14 measures these costs:**

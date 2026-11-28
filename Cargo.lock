@@ -123,6 +123,7 @@ dependencies = [
  "diff-table-data",
  "diff-table-link",
  "diff-table-plan",
+ "diff-table-view",
 ]
 
 [[package]]
@@ -195,6 +196,17 @@ dependencies = [
  "postcard",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "diff-table-view"
+version = "0.1.0"
+dependencies = [
+ "diff-table-data",
+ "diff-table-link",
+ "diff-table-plan",
+ "rustc-hash",
+ "tracing",
 ]
 
 [[package]]

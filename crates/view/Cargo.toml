@@ -1,0 +1,21 @@
+[package]
+name = "diff-table-view"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "The view server of diff-table, as a state machine with no I/O: client sessions, viewports, bindings, and the stores of rows."
+
+[dependencies]
+diff-table-data = { workspace = true }
+diff-table-link = { workspace = true }
+diff-table-plan = { workspace = true }
+rustc-hash = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true
