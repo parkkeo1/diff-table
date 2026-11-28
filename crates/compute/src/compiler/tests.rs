@@ -7,7 +7,7 @@ use diff_table_data::{
     Column, DataType, Dictionaries, Dictionary, DictionaryId, Field, Layout, RowWriter, Schema,
     Value,
 };
-use diff_table_plan::{Plan, Table, col, lit, source, when};
+use diff_table_plan::{Plan, Table, col, len, lit, source, when};
 use timely::dataflow::ProbeHandle;
 use timely::dataflow::operators::Probe;
 
@@ -36,7 +36,7 @@ fn schema() -> Schema {
 /// An order: its id, price, region, side, and whether it is open.
 type Order = (i64, Option<f64>, Option<&'static str>, &'static str, bool);
 
-fn records(dicts: &Dictionaries, orders: &[Order]) -> Records {
+fn records(dicts: &Dictionaries, orders: &[Order], deletes: &[i64]) -> Records {
     let regions = dicts.get(REGIONS).expect("the test adds it");
     let mut records = Records::new();
     let mut w = RowWriter::new(5);
@@ -54,6 +54,9 @@ fn records(dicts: &Dictionaries, orders: &[Order]) -> Records {
         w.int(i64::from(side == "sell"));
         w.int(i64::from(open));
         records.push(&id.to_be_bytes(), Some(w.finish()));
+    }
+    for id in deletes {
+        records.push(&id.to_be_bytes(), None);
     }
     records
 }
@@ -85,10 +88,22 @@ fn show(
 }
 
 /// Runs `plan` over a feed with the rows of `orders`, and returns the output rows as text, in
-/// order by key.
+/// order.
 fn run(plan: &Plan, orders: &[Order]) -> Result<Vec<Vec<String>>, CompileError> {
+    run_ticks(plan, &[(orders, &[])])
+}
+
+/// The upserts and the deletes of one tick.
+type Tick<'a> = (&'a [Order], &'a [i64]);
+
+/// Runs `plan` over a feed with one tick for each entry of `ticks`, and returns the output rows
+/// after the last tick as text, in order.
+fn run_ticks(plan: &Plan, ticks: &[Tick<'_>]) -> Result<Vec<Vec<String>>, CompileError> {
     let plan = plan.clone();
-    let orders = orders.to_vec();
+    let ticks: Vec<(Vec<Order>, Vec<i64>)> = ticks
+        .iter()
+        .map(|(o, d)| (o.to_vec(), d.to_vec()))
+        .collect();
     timely::execute_directly(move |worker| {
         let dicts = Arc::new(Dictionaries::new());
         dicts.get_or_insert_with(REGIONS, || Dictionary::new(REGIONS));
@@ -114,12 +129,14 @@ fn run(plan: &Plan, orders: &[Order]) -> Result<Vec<Vec<String>>, CompileError> 
             Ok::<_, CompileError>((part.source, arranged.trace, schema))
         });
         let (mut part, mut trace, schema) = built?;
-        feed.append(&mut records(&dicts, &orders));
-        part.poll().expect("a feed does not fail");
-        part.commit(0);
-        worker.step_while(|| probe.less_than(&1));
+        for (time, (orders, deletes)) in (0..).zip(&ticks) {
+            feed.append(&mut records(&dicts, orders, deletes));
+            part.poll().expect("a feed does not fail");
+            part.commit(time);
+            worker.step_while(|| probe.less_than(&(time + 1)));
+        }
         let layout = Layout::new(schema.encodings());
-        let rows = contents(&mut trace)
+        let mut rows: Vec<Vec<String>> = contents(&mut trace)
             .into_iter()
             .map(|(_, row, count)| {
                 assert_eq!(count, 1, "each key has one row");
@@ -138,6 +155,7 @@ fn run(plan: &Plan, orders: &[Order]) -> Result<Vec<Vec<String>>, CompileError> 
             })
             .collect();
         part.close();
+        rows.sort();
         Ok(rows)
     })
 }
@@ -228,9 +246,75 @@ fn nulls_propagate_and_when_chooses() {
 fn plans_that_read_missing_nodes_or_use_later_features_are_errors() {
     let err = run(&Plan::new("v", source("trades")), ORDERS).expect_err("no trades");
     assert!(matches!(err, CompileError::Plan(_)), "{err}");
-    let view = source("orders")
-        .group_by([col("region")])
-        .agg([col("price").sum()]);
+    let view = source("orders").sort([col("price")], &[false]);
     let err = run(&Plan::new("v", view), ORDERS).expect_err("not yet");
     assert!(matches!(err, CompileError::NotYet { .. }), "{err}");
+}
+
+fn by_region() -> Table {
+    source("orders").group_by([col("region")]).agg([
+        len().alias("n"),
+        col("price").sum().alias("total"),
+        col("price").count().alias("priced"),
+        col("price").mean().alias("avg"),
+        col("price").min().alias("low"),
+        col("price").max().alias("high"),
+        col("id").first().alias("first"),
+        col("id").last().alias("last"),
+    ])
+}
+
+#[test]
+fn group_by_computes_each_aggregation() {
+    let got = run(&Plan::new("v", by_region()), ORDERS).expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[
+            &["east", "2", "10", "1", "10", "10", "10", "1", "3"],
+            &["null", "1", "7", "1", "7", "7", "7", "4", "4"],
+            &["west", "1", "25.5", "1", "25.5", "25.5", "25.5", "2", "2"],
+        ])
+    );
+}
+
+#[test]
+fn group_by_follows_upserts_and_deletes() {
+    let ticks: &[Tick<'_>] = &[
+        (ORDERS, &[]),
+        // Order 3 gets a price, order 5 joins the east, and order 4 goes.
+        (
+            &[
+                (3, Some(30.0), Some("east"), "sell", true),
+                (5, Some(2.0), Some("east"), "buy", true),
+            ],
+            &[4],
+        ),
+        // Order 2 moves to the east, so the west has no rows.
+        (&[(2, Some(25.5), Some("east"), "sell", false)], &[]),
+    ];
+    let got = run_ticks(&Plan::new("v", by_region()), ticks).expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[&["east", "4", "67.5", "4", "16.875", "2", "30", "1", "5"]])
+    );
+}
+
+#[test]
+fn agg_expressions_combine_slots_and_keys_keep_their_dictionary() {
+    let view = source("orders")
+        .filter(col("open"))
+        .group_by([col("region"), col("side")])
+        .agg([
+            (col("price").sum() / len()).alias("per_row"),
+            col("region").max().alias("top"),
+        ])
+        .filter(col("region").eq(lit("east")));
+    let got = run(&Plan::new("v", view), ORDERS).expect("compiles");
+    assert_eq!(
+        got,
+        rows(&[
+            &["east", "buy", "10", "east"],
+            &["east", "sell", "0", "east"]
+        ])
+    );
 }

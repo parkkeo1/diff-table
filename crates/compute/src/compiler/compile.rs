@@ -10,11 +10,12 @@ use std::fmt;
 
 use diff_table_data::{DataType, Dictionaries, Encoding, Field, Layout, RowWriter, Schema};
 use diff_table_plan::{
-    BinaryOp, Catalog, Checker, ErrorKind, Expr, ExprContext, Literal, Plan, PlanError, Table,
-    TableType,
+    AggFn, BinaryOp, Catalog, Checker, ErrorKind, Expr, ExprContext, Literal, Plan, PlanError,
+    Table, TableType,
 };
 use differential_dataflow::operators::arrange::arrangement::Arranged;
 
+use super::agg::{AggPlan, Contributor, Finisher, Slot, aggregate};
 use super::dicts::{DictCache, DictSlot, PlanDicts};
 use super::eval::{CExpr, Input, Read, V, Write, read_of, write, write_of};
 use crate::fault::Fault;
@@ -148,6 +149,7 @@ pub(crate) fn compile<'s>(
         dicts,
         plan_dicts: PlanDicts::default(),
         fault: fault.clone(),
+        slots: None,
     };
     let node = c.node(&view.root)?;
     c.finish(node)
@@ -234,6 +236,8 @@ struct Compiler<'a, 's> {
     dicts: &'a Dictionaries,
     plan_dicts: PlanDicts,
     fault: Fault,
+    /// The slots of the `agg()` expression that compiles now, if any.
+    slots: Option<Vec<Slot>>,
 }
 
 impl<'s> Compiler<'_, 's> {
@@ -435,17 +439,142 @@ impl<'s> Compiler<'_, 's> {
                 n.ty = ty;
                 Ok(n)
             }
-            Table::GroupBy { .. } => Err(not_yet("group_by", "group_by")),
+            Table::GroupBy { input, keys, aggs } => {
+                let n = self.node(input)?;
+                self.group_by(n, keys, aggs, ty)
+            }
             Table::Sort { .. } | Table::Slice { .. } => Err(not_yet("sort", "sort and slice")),
             Table::Join { .. } => Err(not_yet("join", "join")),
         }
     }
 
+    /// Compiles `group_by(keys).agg(aggs)` over `n`, whose type is `ty`.
+    fn group_by(
+        &mut self,
+        n: Node<'s>,
+        keys: &[Expr],
+        aggs: &[Expr],
+        ty: TableType,
+    ) -> Result<Node<'s>, CompileError> {
+        let mut encodings = Vec::with_capacity(ty.fields.len());
+        let mut key_exprs = Vec::with_capacity(keys.len());
+        for (i, (k, f)) in keys.iter().zip(&ty.fields).enumerate() {
+            let at = format!("group_by.keys[{i}]");
+            let e = self.expr(k, &n, &at)?;
+            let encoding = encoding_of(&e, &f.dtype, &n.base_encodings);
+            let slot = self.dict_slot(&encoding, &at)?;
+            key_exprs.push((e, write_of(&encoding, slot)));
+            encodings.push(encoding);
+        }
+        self.slots = Some(Vec::new());
+        let mut post = Vec::with_capacity(aggs.len());
+        for (i, (a, f)) in aggs.iter().zip(&ty.fields[keys.len()..]).enumerate() {
+            let at = format!("group_by.aggs[{i}]");
+            let e = self.expr(a, &n, &at)?;
+            // A min, max, first, or last keeps the encoding of its input, so a dictionary
+            // column stays a dictionary column.
+            let slots = self.slots.as_ref().expect("set above");
+            let encoding = match &e {
+                CExpr::Slot(j) => match &slots[*j] {
+                    Slot::Agg {
+                        func: AggFn::Min | AggFn::Max | AggFn::First | AggFn::Last,
+                        encoding,
+                        ..
+                    } => encoding.clone(),
+                    _ => Encoding::of(&f.dtype),
+                },
+                _ => Encoding::of(&f.dtype),
+            };
+            let slot = self.dict_slot(&encoding, &at)?;
+            post.push((e, write_of(&encoding, slot)));
+            encodings.push(encoding);
+        }
+        let plan = AggPlan::new(self.slots.take().expect("set above"));
+
+        // Make the caches after all the dictionaries of the node have their slots.
+        let reads = n
+            .filters
+            .iter()
+            .chain(key_exprs.iter().map(|(e, _)| e))
+            .chain(plan.inputs());
+        let mut contributor = Contributor {
+            layout: Layout::new(n.base_encodings.clone()),
+            cols: CExpr::cols_of(reads),
+            filters: n.filters.clone(),
+            keys: key_exprs,
+            plan: plan.clone(),
+            cache: self.plan_dicts.cache(),
+            spans: Vec::new(),
+            key_writer: RowWriter::new(keys.len()),
+            scratch: RowWriter::new(1),
+        };
+        let finisher = Finisher {
+            key_layout: Layout::new(encodings[..keys.len()].to_vec()),
+            keys: keys.len(),
+            post,
+            cache: self.plan_dicts.cache(),
+            writer: RowWriter::new(encodings.len()),
+            spans: Vec::new(),
+        };
+        let fault = self.fault.clone();
+        let contributions = match n.base {
+            Base::Arranged(a) => a.flat_map_ref(move |key: &[u8], row: &Row| {
+                fault.run(|| contributor.apply(key, row)).flatten()
+            }),
+            Base::Rows(r) => {
+                r.flat_map(move |(key, row)| fault.run(|| contributor.apply(&key, &row)).flatten())
+            }
+        };
+        let rows = aggregate(contributions, plan, finisher, self.fault.clone());
+        let outputs = self.columns(&ty.fields, &encodings)?;
+        Ok(Node {
+            base: Base::Rows(rows),
+            base_encodings: encodings.clone(),
+            ty,
+            outputs,
+            encodings,
+            filters: Vec::new(),
+            identity: true,
+            bound: n.bound,
+        })
+    }
+
+    /// Returns the slot of the aggregation `func` of `input`, an expression over one row of `n`.
+    fn agg_slot(
+        &mut self,
+        func: AggFn,
+        input: &Expr,
+        n: &Node<'_>,
+        at: &str,
+    ) -> Result<Slot, CompileError> {
+        let dtype = self
+            .checker
+            .expr(input, &n.ty.fields, ExprContext::Row)
+            .map_err(|kind| plan_err(at, kind))?
+            .dtype;
+        let input = self.expr(input, n, at)?;
+        let encoding = encoding_of(&input, &dtype, &n.base_encodings);
+        let slot = self.dict_slot(&encoding, at)?;
+        Ok(Slot::Agg {
+            func,
+            int: dtype.is_integer() || dtype == DataType::Boolean,
+            read: read_of(&encoding, &dtype, slot),
+            write: write_of(&encoding, slot),
+            encoding,
+            input,
+        })
+    }
+
     /// Compiles the expression `e` over the outputs of `n`.
     fn expr(&mut self, e: &Expr, n: &Node<'_>, at: &str) -> Result<CExpr, CompileError> {
         let dtype = |c: &Self, e: &Expr| {
+            let ctx = if c.slots.is_some() {
+                ExprContext::AggOuter
+            } else {
+                ExprContext::Row
+            };
             c.checker
-                .expr(e, &n.ty.fields, ExprContext::Row)
+                .expr(e, &n.ty.fields, ctx)
                 .map(|t| t.dtype)
                 .map_err(|kind| plan_err(at, kind))
         };
@@ -460,7 +589,19 @@ impl<'s> Compiler<'_, 's> {
             }
             Expr::Lit(l) => CExpr::Lit(lit(l)),
             Expr::Param(_) => return Err(not_yet(at, "a parameter")),
-            Expr::Len | Expr::Agg { .. } => return Err(not_yet(at, "an aggregation")),
+            Expr::Len => {
+                let slots = self.slots.as_mut().ok_or_else(|| outside_agg(at))?;
+                slots.push(Slot::Len);
+                CExpr::Slot(slots.len() - 1)
+            }
+            Expr::Agg { func, expr } => {
+                // The input of an aggregation is an expression over one row.
+                let slots = self.slots.take().ok_or_else(|| outside_agg(at))?;
+                let slot = self.agg_slot(*func, expr, n, at);
+                let slots = self.slots.insert(slots);
+                slots.push(slot?);
+                CExpr::Slot(slots.len() - 1)
+            }
             Expr::Alias { expr, .. } => self.expr(expr, n, at)?,
             Expr::Binary { left, op, right } => {
                 let lt = dtype(self, left)?;
@@ -573,6 +714,11 @@ impl<'s> Compiler<'_, 's> {
             }
         })
     }
+}
+
+/// The checker allows aggregations only in `agg()`, so this error is a bug in the checker.
+fn outside_agg(at: &str) -> CompileError {
+    not_yet(at, "an aggregation outside agg()")
 }
 
 /// Returns the operation with its operands swapped: `a < b` is `b > a`.

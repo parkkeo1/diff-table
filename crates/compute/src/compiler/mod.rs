@@ -3,6 +3,7 @@
 // The compiler is ported in parts. The parts that later steps use are not read yet.
 #![allow(dead_code)]
 
+mod agg;
 mod compile;
 mod dicts;
 mod eval;

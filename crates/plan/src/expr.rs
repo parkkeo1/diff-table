@@ -187,9 +187,9 @@ pub enum AggFn {
     Min,
     /// The largest value.
     Max,
-    /// The value of the first row, in the order of arrival.
+    /// The value of the first row, in the order of the row keys.
     First,
-    /// The value of the last row, in the order of arrival.
+    /// The value of the last row, in the order of the row keys.
     Last,
     /// The number of values that are not null.
     Count,

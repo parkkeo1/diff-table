@@ -197,17 +197,7 @@ impl CExpr {
     /// Computes the value of the expression for the input `r`.
     pub(crate) fn eval<'a>(&'a self, r: Input<'a>, d: &mut DictCache) -> V<'a> {
         match self {
-            CExpr::Col { col, read } => match r.spans.get(*col).copied().flatten() {
-                None => V::Null,
-                Some((at, end)) => match read {
-                    Read::Float => V::Float(read_float(r.row, at)),
-                    Read::Int => V::Int(read_int(r.row, at)),
-                    Read::Bool => V::Bool(read_int(r.row, at) != 0),
-                    Read::Dict(slot) => V::Dict(read_dict(r.row, at), *slot),
-                    Read::Bytes => V::Str(Cow::Borrowed(read_bytes(r.row, at))),
-                    Read::Raw(encoding) => V::Raw(&r.row[at..end], encoding),
-                },
-            },
+            CExpr::Col { col, read } => read_col(r.row, r.spans.get(*col).copied().flatten(), read),
             CExpr::Lit(v) => v.reborrow(),
             CExpr::Slot(i) => r.slots[*i].reborrow(),
             CExpr::Param(i) => r.params.get(*i).map_or(V::Null, V::reborrow),
@@ -251,6 +241,21 @@ impl CExpr {
                 _ => V::Null,
             },
         }
+    }
+}
+
+/// Reads the column at `span` of `row`, or null if the span is `None`.
+pub(crate) fn read_col<'a>(row: &'a [u8], span: Option<(usize, usize)>, read: &'a Read) -> V<'a> {
+    match span {
+        None => V::Null,
+        Some((at, end)) => match read {
+            Read::Float => V::Float(read_float(row, at)),
+            Read::Int => V::Int(read_int(row, at)),
+            Read::Bool => V::Bool(read_int(row, at) != 0),
+            Read::Dict(slot) => V::Dict(read_dict(row, at), *slot),
+            Read::Bytes => V::Str(Cow::Borrowed(read_bytes(row, at))),
+            Read::Raw(encoding) => V::Raw(&row[at..end], encoding),
+        },
     }
 }
 
