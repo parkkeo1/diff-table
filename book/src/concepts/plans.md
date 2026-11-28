@@ -41,9 +41,7 @@ Plans can also join tables. A _lookup join_ matches each row of one table with a
 
 ## Parameters and Bindings
 
-Imagine a hundred people looking at the same view, each with their own filter value. You don't want a hundred separate views. Parameters let one view cover all of them.
-
-A _parameter_ is a named value in a plan that each viewer chooses, such as a filter value or a page offset. Every parameter has a type and a default value, and a parameter can be null only if its default is null.
+A _parameter_ is a named value in a plan that each viewer chooses, such as a filter value or a page offset. Parameters let one view serve many people who want different values, so you don't need a separate view for each of them. Every parameter has a type and a default value, and a parameter can be null only if its default is null.
 
 A _binding_ is one set of values for a node's parameters. The node computes its rows once for each binding, and all of its bindings run together in one dataflow. They also share the rows of the input. Each binding reads those rows from the shared arrangement instead of keeping its own copy. And if two viewers pick the same values, they share one binding.
 
