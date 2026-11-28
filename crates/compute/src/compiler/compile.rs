@@ -10,10 +10,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use diff_table_data::{DataType, Dictionaries, Encoding, Field, Layout, RowWriter, Schema};
-use diff_table_plan::BindingId;
 use diff_table_plan::{
-    AggFn, BinaryOp, Catalog, Checker, ErrorKind, Expr, ExprContext, Literal, Plan, PlanError,
-    SortKey, Table, TableType,
+    AggFn, BinaryOp, BindingId, Catalog, Checker, ErrorKind, Expr, ExprContext, JoinHow, Literal,
+    Plan, PlanError, SortKey, Table, TableType,
 };
 use differential_dataflow::collection::VecCollection;
 use differential_dataflow::operators::arrange::arrangement::Arranged;
@@ -22,6 +21,7 @@ use super::agg::{AggPlan, Contributor, Finisher, Slot, aggregate};
 use super::cross::{Bindings, Guarded, RowLogic, cross};
 use super::dicts::{DictCache, DictSlot, PlanDicts};
 use super::eval::{CExpr, Input, Read, V, Write, read_of, write, write_of};
+use super::join::{Concat, OnValue, join};
 use super::page::{PageSpec, Reader, SortSpec, page};
 use crate::fault::Fault;
 use crate::trace::{Diff, Row, RowTrace, Rows, Time, arrange_rows};
@@ -150,6 +150,8 @@ pub(crate) fn compile<'s>(
             (name.clone(), fields)
         })
         .collect();
+    // A join moves only the left columns that the plan reads after it.
+    let view = &view.pruned(&catalog)?;
     let mut c = Compiler {
         checker: Checker::new(view, &catalog)?,
         inputs,
@@ -513,7 +515,16 @@ impl<'s> Compiler<'_, 's> {
                 let n = self.node(sorted)?;
                 self.slice(n, by, offset, len, ty)
             }
-            Table::Join { .. } => Err(not_yet("join", "join")),
+            Table::Join {
+                input,
+                right,
+                on,
+                how,
+            } => {
+                let left = self.node(input)?;
+                let right = self.node(right)?;
+                self.join(left, right, on, *how, ty)
+            }
         }
     }
 
@@ -719,6 +730,84 @@ impl<'s> Compiler<'_, 's> {
             filters: Vec::new(),
             identity: true,
             bound: per_binding,
+        })
+    }
+
+    /// Compiles `left.join(right, on, how)`, whose type is `ty` (see [`join`]).
+    fn join(
+        &mut self,
+        left: Node<'s>,
+        mut right: Node<'s>,
+        on: &str,
+        how: JoinHow,
+        ty: TableType,
+    ) -> Result<Node<'s>, CompileError> {
+        let reads_params =
+            |n: &Node<'_>| n.filters.iter().chain(&n.outputs).any(CExpr::uses_params);
+        if left.bound || right.bound || reads_params(&left) || reads_params(&right) {
+            return Err(not_yet("join", "a parameter before a join"));
+        }
+        // The output has no right column with the name of the join column.
+        if let Some(i) = right.ty.fields.iter().position(|f| f.name == on) {
+            right.ty.fields.remove(i);
+            right.outputs.remove(i);
+            right.encodings.remove(i);
+            right.identity = false;
+        }
+        let on_col = left
+            .ty
+            .fields
+            .iter()
+            .position(|f| f.name == on)
+            .ok_or_else(|| plan_err("join", ErrorKind::UnknownColumn(on.to_string())))?;
+        let on_dtype = left.ty.fields[on_col].dtype.clone();
+        let left = self.materialize(left)?;
+        let right = self.materialize(right)?;
+        let left_encodings = left.encodings.clone();
+        let right_encodings = right.encodings.clone();
+        let read = self.read(&left_encodings[on_col], &on_dtype, on)?;
+        let mut on_value = OnValue {
+            layout: Layout::new(left_encodings.clone()),
+            col: on_col,
+            read,
+            cache: self.plan_dicts.cache(),
+        };
+        let fault = self.fault.clone();
+        let left_rows = match left.base {
+            Base::Arranged(a) => {
+                a.as_collection(|key: &[u8], row: &Row| (key.to_vec(), Row::clone(row)))
+            }
+            Base::Rows(r) => r,
+        };
+        let by_value = left_rows.clone().flat_map(move |(key, row)| {
+            let value = fault.run(|| on_value.get(&row)).flatten()?;
+            Some((value, (key, row)))
+        });
+        let right_rows = match right.base {
+            Base::Arranged(a) => {
+                a.as_collection(|key: &[u8], row: &Row| (key.to_vec(), Row::clone(row)))
+            }
+            Base::Rows(r) => r,
+        };
+        let concat = [(); 2].map(|()| {
+            Concat::new(
+                Layout::new(left_encodings.clone()),
+                Layout::new(right_encodings.clone()),
+            )
+        });
+        let left_all = (how == JoinHow::Left).then_some(left_rows);
+        let rows = join(by_value, left_all, right_rows, concat, &self.fault);
+        let encodings: Vec<Encoding> = left_encodings.into_iter().chain(right_encodings).collect();
+        let outputs = self.columns(&ty.fields, &encodings)?;
+        Ok(Node {
+            base: Base::Rows(rows),
+            base_encodings: encodings.clone(),
+            ty,
+            outputs,
+            encodings,
+            filters: Vec::new(),
+            identity: true,
+            bound: false,
         })
     }
 

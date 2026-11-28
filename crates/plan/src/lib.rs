@@ -39,6 +39,7 @@ mod check;
 mod expr;
 mod params;
 mod plan;
+mod prune;
 
 pub use check::{
     Catalog, Checker, ErrorKind, ExprContext, Key, PlanError, TableType, TypedExpr, check,

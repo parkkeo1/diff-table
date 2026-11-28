@@ -8,8 +8,8 @@ use diff_table_data::{
     Value,
 };
 use diff_table_plan::{
-    BindingId, BindingValues, Literal, ParamDef, Plan, SortKey, Table, col, len, lit, param,
-    source, when,
+    BindingId, BindingValues, JoinHow, Literal, ParamDef, Plan, SortKey, Table, col, len, lit,
+    param, source, when,
 };
 use differential_dataflow::input::Input;
 use timely::dataflow::ProbeHandle;
@@ -21,6 +21,43 @@ use crate::source::{FeedSource, Records, SourceFactory};
 use crate::trace::{Diff, Time, arrange_rows, contents};
 
 const REGIONS: DictionaryId = DictionaryId::new(0);
+const MANAGERS: DictionaryId = DictionaryId::new(1);
+
+/// The schema of the `regions` table, whose keys are region names.
+fn region_schema() -> Schema {
+    Schema::new(vec![
+        Column::with_dictionary(Field::new("manager", DataType::String, true), MANAGERS),
+        Column::new(Field::new("floor", DataType::Int64, false)),
+    ])
+    .expect("distinct names")
+}
+
+/// The changes to the `regions` table in one tick: a name, and its manager and floor, or
+/// `None` to delete it.
+type RegionTick<'a> = &'a [(&'a str, Option<(&'a str, i64)>)];
+
+const REGION_ROWS: RegionTick<'static> = &[("east", Some(("ann", 3))), ("west", Some(("bob", 5)))];
+
+/// A change to the `regions` table that a worker thread owns.
+type OwnedRegion = (String, Option<(String, i64)>);
+
+fn region_records(dicts: &Dictionaries, regions: RegionTick<'_>) -> Records {
+    let managers = dicts.get(MANAGERS).expect("the test adds it");
+    let mut records = Records::new();
+    let mut w = RowWriter::new(2);
+    for &(name, row) in regions {
+        match row {
+            Some((manager, floor)) => {
+                w.clear();
+                w.dict(managers.intern(manager.as_bytes()).expect("local"));
+                w.int(floor);
+                records.push(name.as_bytes(), Some(w.finish()));
+            }
+            None => records.push(name.as_bytes(), None),
+        }
+    }
+    records
+}
 
 fn schema() -> Schema {
     Schema::new(vec![
@@ -134,7 +171,7 @@ fn run_keyed(
     ticks: &[Tick<'_>],
     binds: &[&[Bind<'_>]],
 ) -> Result<Vec<Vec<String>>, CompileError> {
-    run_on(1, plan, ticks, binds)
+    run_on(1, plan, ticks, binds, &[REGION_ROWS])
 }
 
 /// Runs `plan` as [`run_keyed`] does, on `workers` workers.
@@ -143,7 +180,16 @@ fn run_on(
     plan: &Plan,
     ticks: &[Tick<'_>],
     binds: &[&[Bind<'_>]],
+    regions: &[RegionTick<'_>],
 ) -> Result<Vec<Vec<String>>, CompileError> {
+    let regions: Vec<Vec<OwnedRegion>> = regions
+        .iter()
+        .map(|tick| {
+            tick.iter()
+                .map(|(name, row)| ((*name).to_string(), row.map(|(m, f)| (m.to_string(), f))))
+                .collect()
+        })
+        .collect();
     let binds: Vec<Vec<(BindingId, BindingValues, Diff)>> = binds
         .iter()
         .map(|tick| {
@@ -163,8 +209,11 @@ fn run_on(
         .collect();
     let dicts = Arc::new(Dictionaries::new());
     dicts.get_or_insert_with(REGIONS, || Dictionary::new(REGIONS));
+    dicts.get_or_insert_with(MANAGERS, || Dictionary::new(MANAGERS));
     let source = FeedSource::new("orders", schema());
     let feed = source.feed();
+    let region_source = FeedSource::new("regions", region_schema());
+    let region_feed = region_source.feed();
     // Worker 0 pushes the records of a tick between two waits, so that no worker polls
     // before all the records of the tick are in the feed.
     let barrier = Barrier::new(workers);
@@ -173,13 +222,23 @@ fn run_on(
         let probe = ProbeHandle::new();
         let built = worker.dataflow::<Time, _, _>(|scope| {
             let part = source.build(scope, index, peers);
-            let inputs = HashMap::from([(
-                "orders".to_string(),
-                InputNode {
-                    arranged: part.arranged,
-                    schema: schema(),
-                },
-            )]);
+            let region_part = region_source.build(scope, index, peers);
+            let inputs = HashMap::from([
+                (
+                    "orders".to_string(),
+                    InputNode {
+                        arranged: part.arranged,
+                        schema: schema(),
+                    },
+                ),
+                (
+                    "regions".to_string(),
+                    InputNode {
+                        arranged: region_part.arranged,
+                        schema: region_schema(),
+                    },
+                ),
+            ]);
             let (bind_input, bindings) = scope.new_collection();
             let compiled = compile(&plan, &inputs, Some(&bindings), &dicts, &Fault::default())?;
             let bound = compiled.bound;
@@ -189,14 +248,22 @@ fn run_on(
                 Output::Rows(r) => arrange_rows(r, "Output"),
             };
             arranged.stream.probe_with(&probe);
-            Ok::<_, CompileError>((part.source, arranged.trace, schema, bind_input, bound))
+            let parts = [part.source, region_part.source];
+            Ok::<_, CompileError>((parts, arranged.trace, schema, bind_input, bound))
         });
-        let (mut part, mut trace, schema, mut bind_input, bound) = built?;
+        let (mut parts, mut trace, schema, mut bind_input, bound) = built?;
         for (tick, (orders, deletes)) in ticks.iter().enumerate() {
             let time = Time::try_from(tick).expect("a test has few ticks");
             barrier.wait();
             if index == 0 {
                 feed.append(&mut records(&dicts, orders, deletes));
+                if let Some(changes) = regions.get(tick) {
+                    let changes: Vec<(&str, Option<(&str, i64)>)> = changes
+                        .iter()
+                        .map(|(n, r)| (n.as_str(), r.as_ref().map(|(m, f)| (m.as_str(), *f))))
+                        .collect();
+                    region_feed.append(&mut region_records(&dicts, &changes));
+                }
                 for (id, values, diff) in binds.get(tick).into_iter().flatten() {
                     bind_input.update((*id, values.clone()), *diff);
                 }
@@ -204,15 +271,18 @@ fn run_on(
             bind_input.advance_to(time + 1);
             bind_input.flush();
             barrier.wait();
-            part.poll().expect("a feed does not fail");
-            part.commit(time);
+            for part in &mut parts {
+                part.poll().expect("a feed does not fail");
+                part.commit(time);
+            }
             worker.step_while(|| probe.less_than(&(time + 1)));
         }
         let layout = Layout::new(schema.encodings());
-        let rows: Vec<(Vec<u8>, Vec<String>)> = contents(&mut trace)
+        // A panic here would leave the other workers waiting, so the counts are checked after
+        // the workers end.
+        let rows: Vec<(Vec<u8>, Vec<String>, Diff)> = contents(&mut trace)
             .into_iter()
             .map(|(key, row, count)| {
-                assert_eq!(count, 1, "each key has one row");
                 let binding = bound.then(|| {
                     let id = key
                         .first_chunk::<8>()
@@ -230,10 +300,10 @@ fn run_on(
                         show(v, &c.field.dtype, &dicts, dict)
                     }))
                     .collect();
-                (key, text)
+                (key, text, count)
             })
             .collect();
-        part.close();
+        parts.iter_mut().for_each(|p| p.close());
         Ok::<_, CompileError>(rows)
     })
     .expect("timely starts");
@@ -241,8 +311,11 @@ fn run_on(
     for rows in guards.join() {
         all.extend(rows.expect("no worker panics")?);
     }
+    for (_, text, count) in &all {
+        assert_eq!(*count, 1, "each key has one row on one worker: {text:?}");
+    }
     all.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(all.into_iter().map(|(_, row)| row).collect())
+    Ok(all.into_iter().map(|(_, row, _)| row).collect())
 }
 
 const ORDERS: &[Order] = &[
@@ -638,7 +711,16 @@ fn many_workers_give_the_rows_of_one() {
             .sort_by([SortKey::new(col("total")).descending()])
             .slice(0, 2),
     );
+    let regions: &[RegionTick<'_>] =
+        &[REGION_ROWS, &[("east", Some(("cy", 4)))], &[("west", None)]];
+    let joined = Plan::new(
+        "v",
+        source("orders")
+            .join(source("regions"), "region", JoinHow::Left)
+            .select([col("id"), col("manager"), col("floor")]),
+    );
     let cases: Vec<(&str, Plan, &[&[Bind<'_>]])> = vec![
+        ("left join", joined, &[]),
         ("group by", Plan::new("v", by_region()), &[]),
         ("page", paged(lit(4)), &[]),
         ("page of groups", groups, &[]),
@@ -650,11 +732,85 @@ fn many_workers_give_the_rows_of_one() {
         ),
     ];
     for (name, plan, binds) in cases {
-        let one = run_on(1, &plan, ticks, binds).expect("compiles");
+        let one = run_on(1, &plan, ticks, binds, regions).expect("compiles");
         assert!(!one.is_empty(), "{name} has rows");
         for workers in [2, 3] {
-            let many = run_on(workers, &plan, ticks, binds).expect("compiles");
+            let many = run_on(workers, &plan, ticks, binds, regions).expect("compiles");
             assert_eq!(many, one, "{name} on {workers} workers");
         }
     }
+}
+
+/// Runs `plan` over the orders of `ticks` and the region changes `regions`, in order.
+fn run_join(plan: &Plan, ticks: &[Tick<'_>], regions: &[RegionTick<'_>]) -> Vec<Vec<String>> {
+    let mut rows = run_on(1, plan, ticks, &[], regions).expect("compiles");
+    rows.sort();
+    rows
+}
+
+#[test]
+fn a_join_adds_the_columns_of_the_right_row() {
+    let inner = Plan::new(
+        "v",
+        source("orders")
+            .join(source("regions"), "region", JoinHow::Inner)
+            .filter(col("floor").gt(lit(2)))
+            .select([col("id"), col("region"), col("manager"), col("floor")]),
+    );
+    let got = run_join(&inner, &[(ORDERS, &[])], &[REGION_ROWS]);
+    assert_eq!(
+        got,
+        rows(&[
+            &["1", "east", "ann", "3"],
+            &["2", "west", "bob", "5"],
+            &["3", "east", "ann", "3"],
+        ])
+    );
+    let left = Plan::new(
+        "v",
+        source("orders")
+            .join(source("regions"), "region", JoinHow::Left)
+            .select([col("id"), col("manager")]),
+    );
+    let got = run_join(&left, &[(ORDERS, &[])], &[REGION_ROWS]);
+    assert_eq!(
+        got,
+        rows(&[&["1", "ann"], &["2", "bob"], &["3", "ann"], &["4", "null"]])
+    );
+}
+
+#[test]
+fn a_join_follows_changes_on_both_sides() {
+    let left = Plan::new(
+        "v",
+        source("orders")
+            .join(source("regions"), "region", JoinHow::Left)
+            .select([col("id"), col("manager"), col("floor")]),
+    );
+    let ticks: &[Tick<'_>] = &[
+        (ORDERS, &[]),
+        // Order 4 moves to the west, and the east gets a new manager.
+        (&[(4, Some(7.0), Some("west"), "buy", true)], &[]),
+        // The west goes, and order 1 goes.
+        (&[], &[1]),
+    ];
+    let regions: &[RegionTick<'_>] =
+        &[REGION_ROWS, &[("east", Some(("cy", 4)))], &[("west", None)]];
+    assert_eq!(
+        run_join(&left, &ticks[..2], &regions[..2]),
+        rows(&[
+            &["1", "cy", "4"],
+            &["2", "bob", "5"],
+            &["3", "cy", "4"],
+            &["4", "bob", "5"],
+        ])
+    );
+    assert_eq!(
+        run_join(&left, ticks, regions),
+        rows(&[
+            &["2", "null", "null"],
+            &["3", "cy", "4"],
+            &["4", "null", "null"]
+        ])
+    );
 }
