@@ -1,6 +1,6 @@
 # Status
 
-diff-table is the production form of the research prototype in `~/code/diff-data`. Steps 0–15 are done: every crate is ported, the apps and benchmarks run, and two audit passes are fixed. The book in `book/` holds the design, with Mermaid diagrams.
+diff-table is the production form of the research prototype in `~/code/diff-data`. Steps 0–15 are done. We ported every crate, the apps and benchmarks run, and we fixed the findings of three audit passes. The book in `book/` holds the design, with Mermaid diagrams.
 
 ## Goals
 
@@ -14,7 +14,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Links** are pairs of typed flume channels. Between processes, a transport on std threads connects them to TCP with length-prefixed frames, a build-checking handshake, keepalive, and a 10 s connect timeout. Control messages use postcard, and rows use the flat batch.
 - **Many processes.** `diff_table::net` has `CoordinatorServer`, `WorkerGroup`, and `ViewServer`. Worker groups open the timely connections themselves. A lost peer or a failed mesh ends the generation, not the group. `WorkerGroup::stopper` stops a group from a signal handler.
 - **The client protocol is ConnectRPC** in axum. `diff-table-api` builds with `connectrpc_build` and `.use_buf()`, so the Buf CLI must be on `PATH`. Rows travel as Arrow IPC in parts of at most 3 MiB, and the first 4,096 rows estimate the part size.
-- **Plans** are a Rust IR, mirrored one to one in protobuf. The checker agrees with the engine on every null: integer division by zero, lossy casts (float to int, Int64 to Int32, Date to Datetime), and null defaults of parameters. Integers wrap, and NaN sorts last and equals NaN, as in Polars. A rename applies its mapping at once.
+- **Plans** are a Rust IR, mirrored one to one in protobuf. The checker agrees with the engine on every null. The cases are integer division by zero, lossy casts (float to int, Int64 to Int32, Date to Datetime), and null parameter defaults. Integers wrap, and NaN sorts last and equals NaN, as in Polars. A rename applies its mapping at once.
 - **The Rust client** uses the newtypes `SessionId`, `RequestId`, `NodeId`, and `ViewportId`. `connect_with` takes an `HttpClient`, for example one with TLS.
 - **A session sees each tick at once.** A view server has one time for all its stores. It flushes only when the least time of a subscription moves.
 - **The coordinator is the dictionary authority**, and it keeps its dictionaries across generations.
@@ -27,21 +27,26 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 ## Open questions
 
 - **A durable cache of source state**, for example Parquet on S3, so a new generation restores a source and does not replay it. This conflicts with the non-goal of durable storage, so it needs a decision first.
-- **The JSON codec of connectrpc is off.** Browser clients that want JSON need it on.
+- **The JSON codec of connectrpc is off.** Browser clients that want JSON need the codec.
 - **Date range.** A date is an `i64` of days, but Polars uses `i32`. If we bound dates to `i32` at the edges, Date to Datetime[ms] casts could be non-nullable again.
 
 ## New issues from this session
 
-- **Fixed: a define before the compute session failed.** CI caught it in the demo test, and the dashboard had the same race. Now a define waits for the session, and so does a define in flight when a session ends.
-- **Book code is not tested.** The plan example in `concepts/plans.md` compiles today (checked by hand), but no test compiles it. Consider `mdbook test` with the crate on its path, or a doc test that includes the chapter.
-- **The mdbook-mermaid build warns** that it was built against mdbook 0.5.0, and we run 0.5.4. The build works.
+- **Fixed: a define before the compute session failed.** CI caught it in the demo test, and the dashboard had the same race. Now a define waits for the session, and so does a define in flight when a session ends. Only a new name for an existing node still needs a session.
+- **Book code is not tested.** I checked by hand that the plan example in `concepts/plans.md` compiles today, but no test compiles it. Consider `mdbook test` with the crate on its path, or a doc test that includes the chapter.
+- **The mdbook-mermaid build warns** that the plugin targets mdbook 0.5.0, and we run 0.5.4. The build works.
 - **Subgraph edges in Mermaid** leave empty space under the subgraph in two diagrams (roles and demo). It is cosmetic.
 
 ## Open limits and costs
 
-- **Measured (step 14, M-series laptop, 500 columns, 100 ms ticks):** 1M rows load at 605k rows/s and update at 137k rows/s (68M cells/s, target 25M). Peak RSS is 8.5 GB for about 3.3 GB of rows. Two groups over TCP match one process. Push to client at 20k records/s: p50 56 ms, p99 107 ms.
+- **Measured (step 14, M-series laptop, 500 columns, 100 ms ticks):** 1M rows load at 605k rows/s and update at 137k rows/s. That is 68M cells/s, and the target is 25M. Peak RSS is 8.5 GB for about 3.3 GB of rows. Two groups over TCP match one process. Push to client at 20k records/s: p50 56 ms, p99 107 ms.
 - **Memory during updates is about 2.6× the rows**, because old row versions live until the spine merges. Look at compaction before a larger-than-RAM target.
-- **Recorded costs, not measured one by one:** a store's copy of each row and its `Arc` clone per row, the left join's pad rows, the trace slow-path clones, the copy of each batch into its frame, a computed node's allocation for each output row, and the second arrangement of a join's right table.
+- **Recorded costs, not measured one by one:**
+  - a store's copy of each row, and its `Arc` clone for each row
+  - the left join's pad rows, and the trace slow-path clones
+  - the copy of each batch into its frame
+  - a computed node's allocation for each output row
+  - the second arrangement of a join's right table
 - **A feed cannot replay.** A new generation sees only the records that come after it starts.
 - **Not yet:** quotas, admission control, auth, isolation of slow views, typed literals for dates and times, and the retention policy of append-only sources.
 

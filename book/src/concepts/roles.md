@@ -38,7 +38,7 @@ flowchart TB
     V["View server"]
     K["Clients"]
 
-    C <-->|"cluster links:<br/>commands, reports, strings"| timely
+    C <-->|"cluster links:<br/>joins, commands, strings"| timely
     C <-->|"control link:<br/>plans, subscriptions"| V
     timely -->|"row links:<br/>rows, progress"| V
     V <-->|"client protocol"| K

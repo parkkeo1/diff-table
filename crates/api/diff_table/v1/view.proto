@@ -15,7 +15,8 @@ service ViewService {
   rpc Session(SessionRequest) returns (stream SessionEvent);
   // Lists the catalog. The answer is a `Catalog` event.
   rpc List(ListRequest) returns (ListResponse);
-  // Defines a node from a plan. The answer is a `Defined` or an `Error` event.
+  // Defines a node from a plan. The answer is a `Defined` or an `Error` event. While the
+  // last `Status` event is not live, the answer waits.
   rpc Define(DefineRequest) returns (DefineResponse);
   // Releases a node that the session defined.
   rpc Release(ReleaseRequest) returns (ReleaseResponse);

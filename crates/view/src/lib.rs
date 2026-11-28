@@ -16,7 +16,7 @@
 //!   its viewports as one update. So the viewports of one client always agree.
 //! - **New compute sessions.** When a link to the cluster breaks, the compute session ends.
 //!   The hub keeps its clients, viewports, and nodes. A define waits until a session is
-//!   open. When a new session opens, the hub defines its nodes again, and each viewport gets
+//!   open, except a new name for a node that the hub already has. When a new session opens, the hub defines its nodes again, and each viewport gets
 //!   a new snapshot.
 //!
 //! The runtime of the view server owns the links. It gives the hub the events of the control

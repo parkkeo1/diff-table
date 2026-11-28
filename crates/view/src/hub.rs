@@ -287,6 +287,12 @@ impl Hub {
         for v in self.viewports.values_mut() {
             v.shown = None;
         }
+        // While a session is open, the hub keeps a node with a define in flight even if
+        // nobody uses it. With no session, such a node can go.
+        let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+        for id in ids {
+            self.drop_if_unused(id);
+        }
         self.status();
     }
 
@@ -552,7 +558,8 @@ impl Hub {
     }
 
     /// Defines a node for `client`. Without a compute session, the define waits, because the
-    /// next session defines every node of the hub.
+    /// next session defines every node of the hub. Only a new name for a node that the hub
+    /// already has needs a session, and without one it fails at once.
     fn define(&mut self, client: ClientId, request: u64, plan: Plan, name: Option<String>) {
         let key = plan.key();
         if let Some(&id) = self.by_key.get(&key) {

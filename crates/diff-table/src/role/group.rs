@@ -112,9 +112,6 @@ pub(crate) fn spawn(
     base: BaseNodes,
     cluster: ClusterClient,
 ) -> Result<(GroupHandle, JoinHandle<Result<(), GroupError>>), GroupError> {
-    if config.workers == 0 {
-        return Err(GroupError::NoWorkers);
-    }
     let (mesh, timely_address) = match config.timely.take() {
         Some((listener, address)) => (Some(Arc::new(Mesh::listen(listener)?)), address),
         None => (None, String::new()),
@@ -442,7 +439,7 @@ impl Runtime {
             Outcome::Done(Err(GroupError::Panic(reason)))
                 if running.members > 1 && lost_peer(&reason) =>
             {
-                (Some(reason.clone()), Err(GroupError::Panic(reason)))
+                (Some(reason), Ok(()))
             }
             Outcome::Done(result) => (None, result),
         };

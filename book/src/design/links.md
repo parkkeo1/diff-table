@@ -66,7 +66,7 @@ The worker group sends three kinds of message on a row link:
 
 - **Strings** give the text of dictionary IDs that the view server has not seen yet.
 - **Rows** give a batch of changes for one export.
-- **Progress** says that the worker group sent all the changes of one export before a time.
+- Progress says that the worker group sent all the changes of one export before a time.
 
 The view server sends only one message: the first one, which names its compute session and the generation.
 
@@ -85,7 +85,7 @@ sequenceDiagram
     C-->>V: session, generation, row addresses
     V->>G: open a row link to each group
     V->>C: subscribe to a node
-    C->>G: command: build an export
+    C->>G: command to the group of worker 0: build an export
     G->>V: current rows, then progress
     loop each tick
         G->>V: changes, then progress
@@ -138,7 +138,7 @@ A writer thread for each row link takes the messages from its outbox and sends t
 
 ## Bindings in exports
 
-A cluster binding ID has the compute session in its high 32 bits, and the view server's own ID for the binding in its low 32 bits. The key of each row of a bound node starts with its binding ID. So the rows of one session are next to each other in key order. An export with the scope `Bindings` finds them with one seek. It changes no key. The view server takes the low 32 bits to find its own binding.
+A cluster binding ID has the compute session in its high 32 bits. Its low 32 bits hold the view server's own ID for the binding. The key of each row of a bound node starts with its binding ID. So the rows of one session are next to each other in key order. An export with the scope `Bindings` finds them with one seek. It changes no key. The view server takes the low 32 bits to find its own binding.
 
 ## Failures
 
@@ -158,7 +158,7 @@ Every process of a cluster runs the same build. So the transport does not need a
 
 **Threads.** Each end of a TCP link has two threads. A reader thread decodes the frames and sends each message on a channel. A writer thread takes the messages from a channel and encodes them. When several messages wait, the writer puts them into one write of up to 1 MiB. When either end closes, the transport closes the connection, and the receiver at the other end closes.
 
-**Lost peers.** A process can stop with no close, for example when its machine loses power. So every connection between processes uses TCP keepalive, and an end finds a lost peer in about 25 seconds. A connect that gets no answer fails after 10 seconds.
+**Lost peers.** A process can stop with no close, for example when its machine loses power. So every connection between processes uses TCP keepalive. On Linux and macOS, an end finds a lost peer in about 25 seconds. A connect that gets no answer fails after 10 seconds.
 
 **Messages.** postcard encodes every message except rows. postcard is compact, it is fast, and it uses serde, so the message types need only `Serialize` and `Deserialize`.
 

@@ -195,6 +195,7 @@ impl Client {
 
     /// Defines a node from `plan`. With a `name`, the view server publishes the node. The
     /// answer is an [`Event::Defined`] or an [`Event::Error`] with the returned request ID.
+    /// While the last [`Event::Status`] has `live: false`, the answer waits.
     ///
     /// # Errors
     ///

@@ -779,3 +779,28 @@ fn a_define_in_flight_when_the_session_ends_waits_for_the_next_session() {
             .any(|e| matches!(e, ClientEvent::Defined { request: 3, .. }))
     );
 }
+
+#[test]
+fn a_node_that_nobody_wants_goes_when_the_session_ends() {
+    let mut hub = hub();
+    hub.client(
+        CLIENT,
+        ClientRequest::Define {
+            request: 3,
+            plan: view(),
+            name: None,
+        },
+    );
+    // The client leaves while the define is in flight, so the node stays for the answer.
+    hub.disconnect(CLIENT);
+    hub.take_outputs();
+    hub.session_lost();
+    hub.take_outputs();
+    open_session(&mut hub, SessionId::new(4));
+    let defines = hub
+        .take_outputs()
+        .into_iter()
+        .filter(|o| matches!(o, Output::Control(ControlRequest::Define { .. })))
+        .count();
+    assert_eq!(defines, 0, "the new session does not build the node again");
+}

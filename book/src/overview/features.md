@@ -30,7 +30,7 @@ A plan can have parameters, such as a filter value or a page offset, that each v
 
 ## Subscriptions
 
-A client opens a **session** with a view server, and it opens a viewport for each view that it shows. A viewport gets a snapshot, and then the diffs of each tick. Each tick reaches all the viewports of a session at once, so the views on one screen always agree.
+A client opens a session with a view server, and it opens a viewport for each view that it shows. A viewport gets a snapshot, and then the diffs of each tick. Each tick reaches all the viewports of a session at once, so the views on one screen always agree.
 
 ## Sources
 
@@ -49,7 +49,7 @@ An application can also define dataflows in Rust, with the operators of timely a
 
 diff-table runs in one process, or as a cluster of many processes. Both use the same API. In both cases, all the workers of a cluster form one timely computation, so a view can read and combine data from every worker.
 
-A cluster has three roles. The **coordinator** manages the graph. **Worker groups** run the computation. **View servers** serve clients, and you can run more of them for more clients.
+A cluster has three roles. The coordinator manages the graph. Worker groups run the computation. View servers serve clients, and you can run more of them for more clients.
 
 ## Clients
 
