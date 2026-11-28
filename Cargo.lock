@@ -825,6 +825,7 @@ dependencies = [
 name = "diff-table-data"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "proptest",
  "rustc-hash",
  "serde",
