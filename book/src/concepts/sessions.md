@@ -34,3 +34,5 @@ Here is what happens to one new record, from the source to the screen:
 4. When progress from every worker group passes the tick, the view server applies the tick to its stores.
 5. The view server sends each session the diffs of the tick for all its viewports, as rows in the Arrow format.
 6. The client applies the diffs, and the screen shows the change.
+
+The view server encodes the rows of a change to Arrow once. Every viewport that shows the same change gets the same bytes, so a thousand clients on one page cost one encoding. Each batch has the key of each row in its first column, `__key`, and a client uses it to find the rows that a later diff removes or replaces.
