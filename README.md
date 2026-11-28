@@ -13,7 +13,7 @@ Each view is updated by just what changed, and all the clients watching it share
 
 ## Status
 
-diff-table is in active development, so expect breaking changes between minor versions before 1.0. I also build it with a lot of help from AI coding tools, and I'm still learning Rust. So please read the code with that in mind, and open an issue if you see something that isn't idiomatic or doesn't look right.
+diff-table is in active development, so expect breaking changes between minor versions before 1.0. I'm still learning Rust, so it's built with a lot of AI help. I expect to rewrite parts and make improvements by hand more and more as I go.
 
 ## Getting Started
 
