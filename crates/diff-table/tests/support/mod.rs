@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use arrow_array::cast::AsArray;
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use arrow_ipc::reader::StreamReader;
+use diff_table::compute::base::{BaseNodes, BuiltinDataflow};
 use diff_table::compute::source::{Feed, FeedSource};
 use diff_table::data::{Column, DataType, Dictionary, DictionaryId, Field, RowWriter, Schema};
 use diff_table::link::{NodeSchema, Time};
@@ -47,13 +48,23 @@ pub struct Harness {
 impl Harness {
     /// Starts a cluster of `workers` workers, and waits until its client is live.
     pub fn start(workers: usize) -> Self {
+        Self::with_dataflows(workers, Vec::new())
+    }
+
+    /// Starts a cluster whose base nodes are the orders and then `dataflows`.
+    pub fn with_dataflows(workers: usize, dataflows: Vec<Arc<dyn BuiltinDataflow>>) -> Self {
         let source = Arc::new(FeedSource::new("orders", orders_schema()));
         let feed = source.feed();
         let config = LocalConfig {
             workers,
             tick: Duration::from_millis(2),
         };
-        let cluster = LocalCluster::start(config, vec![source]).expect("the cluster starts");
+        let mut base = BaseNodes::new();
+        base.add_source(source).expect("a new name");
+        for dataflow in dataflows {
+            base.add_dataflow(dataflow).expect("a valid dataflow");
+        }
+        let cluster = LocalCluster::start(config, base).expect("the cluster starts");
         let regions = cluster
             .dictionaries()
             .get(REGIONS)

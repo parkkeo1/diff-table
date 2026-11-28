@@ -52,10 +52,11 @@ pub struct Member {
     pub timely_address: String,
     /// The address where view servers open row links to it.
     pub row_address: String,
-    /// The source nodes that the worker group builds, in order, with their names and schemas.
-    /// Source `i` is node `i`. Every worker group must build the same sources, so the
-    /// coordinator refuses a worker group whose sources differ from its own.
-    pub sources: Vec<(String, Schema)>,
+    /// The base nodes that the worker group builds when a generation starts, in order, with
+    /// their names and schemas: its source nodes and its built-in dataflows. Base node `i` is
+    /// node `i`. Every worker group must build the same base nodes, so the coordinator refuses
+    /// a worker group whose base nodes differ from its own.
+    pub base: Vec<(String, Schema)>,
 }
 
 /// A message from the coordinator to a worker group.

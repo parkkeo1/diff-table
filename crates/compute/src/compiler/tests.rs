@@ -16,6 +16,7 @@ use timely::dataflow::ProbeHandle;
 use timely::dataflow::operators::Probe;
 
 use super::*;
+use crate::base::BuildContext;
 use crate::fault::Fault;
 use crate::source::{FeedSource, Records, SourceFactory};
 use crate::trace::{Diff, Time, arrange_rows, contents};
@@ -218,11 +219,11 @@ fn run_on(
     // before all the records of the tick are in the feed.
     let barrier = Barrier::new(workers);
     let guards = timely::execute(timely::Config::process(workers), move |worker| {
-        let (index, peers) = (worker.index(), worker.peers());
+        let context = BuildContext::new(worker.index(), worker.peers(), &dicts);
         let probe = ProbeHandle::new();
         let built = worker.dataflow::<Time, _, _>(|scope| {
-            let part = source.build(scope, index, peers);
-            let region_part = region_source.build(scope, index, peers);
+            let part = source.build(scope, &context);
+            let region_part = region_source.build(scope, &context);
             let inputs = HashMap::from([
                 (
                     "orders".to_string(),
@@ -255,7 +256,7 @@ fn run_on(
         for (tick, (orders, deletes)) in ticks.iter().enumerate() {
             let time = Time::try_from(tick).expect("a test has few ticks");
             barrier.wait();
-            if index == 0 {
+            if context.index == 0 {
                 feed.append(&mut records(&dicts, orders, deletes));
                 if let Some(changes) = regions.get(tick) {
                     let changes: Vec<(&str, Option<(&str, i64)>)> = changes

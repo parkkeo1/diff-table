@@ -10,15 +10,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use diff_table_compute::source::{SourceError, SourceFactory};
+use diff_table_compute::base::BaseNodes;
+use diff_table_compute::source::SourceError;
 use diff_table_compute::{ControlLink, NodeHost, Numbered, RowSender, RowSenderConfig, StopSignal};
 use diff_table_data::{
     Dictionaries, Dictionary, DictionaryAuthority, DictionaryError, DictionaryId,
 };
 use diff_table_link::channel::{ClusterClient, RowServer};
 use diff_table_link::{
-    FromGroup, Generation, GroupId, Member, NodeId, OutboxConfig, Report, RequestId, RowHello,
-    ToGroup,
+    FromGroup, Generation, GroupId, Member, OutboxConfig, Report, RequestId, RowHello, ToGroup,
 };
 use flume::{Receiver, Selector, Sender};
 use rustc_hash::FxHashMap;
@@ -99,7 +99,7 @@ enum Event {
 /// Returns an error if the coordinator is gone, or if the thread does not start.
 pub(crate) fn spawn(
     config: GroupConfig,
-    sources: Vec<Arc<dyn SourceFactory>>,
+    base: BaseNodes,
     cluster: ClusterClient,
 ) -> Result<(GroupHandle, JoinHandle<Result<(), GroupError>>), GroupError> {
     let (events, inbox) = flume::unbounded();
@@ -107,8 +107,9 @@ pub(crate) fn spawn(
     // the cluster link, and the link closes when the thread returns.
     let authority = Arc::new(Authority::new(events.clone()));
     let dictionaries = Arc::new(Dictionaries::new());
-    for source in &sources {
-        for column in source.schema().columns() {
+    let schemas = base.schemas();
+    for (_, schema) in &schemas {
+        for column in schema.columns() {
             for id in column.encoding.dictionaries() {
                 let authority: Arc<dyn DictionaryAuthority> = authority.clone();
                 dictionaries.get_or_insert_with(id, || Dictionary::with_authority(id, authority));
@@ -122,10 +123,7 @@ pub(crate) fn spawn(
         // Only a transport between processes connects the timely workers of many groups.
         timely_address: String::new(),
         row_address: config.row_address.clone(),
-        sources: sources
-            .iter()
-            .map(|s| (s.name().to_owned(), s.schema().clone()))
-            .collect(),
+        base: schemas,
     };
     cluster
         .send(FromGroup::Join(member))
@@ -136,7 +134,7 @@ pub(crate) fn spawn(
     };
     let runtime = Runtime {
         config,
-        sources,
+        base,
         cluster,
         cluster_open: true,
         inbox,
@@ -180,7 +178,7 @@ enum Ready {
 
 struct Runtime {
     config: GroupConfig,
-    sources: Vec<Arc<dyn SourceFactory>>,
+    base: BaseNodes,
     cluster: ClusterClient,
     cluster_open: bool,
     inbox: Receiver<Event>,
@@ -335,7 +333,7 @@ impl Runtime {
             })),
             dictionaries: Arc::clone(&self.dictionaries),
             rows: Arc::clone(&rows),
-            sources: self.sources.clone(),
+            base: self.base.clone(),
             stop: Arc::clone(&stop),
         };
         let events = self.events.clone();
@@ -400,7 +398,7 @@ struct Workers {
     link: Mutex<Option<ControlLink>>,
     dictionaries: Arc<Dictionaries>,
     rows: Arc<RowSender>,
-    sources: Vec<Arc<dyn SourceFactory>>,
+    base: BaseNodes,
     stop: Arc<StopSignal>,
 }
 
@@ -420,10 +418,7 @@ impl Workers {
                 });
                 let mut host =
                     NodeHost::new(worker, link, Arc::clone(&self.dictionaries), &self.rows);
-                for (i, source) in self.sources.iter().enumerate() {
-                    let node = NodeId::new(u64::try_from(i).expect("an index fits in u64"));
-                    host.add_source(worker, node, &**source);
-                }
+                host.add_base(worker, &self.base);
                 host.run(worker, &self.stop, self.tick)
             },
         )

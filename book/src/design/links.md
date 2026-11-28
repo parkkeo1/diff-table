@@ -32,7 +32,7 @@ A view server opens one **compute session** on its control link. The coordinator
 
 In the session, the view server sends these requests:
 
-- **List** the catalog: the source nodes and the published nodes.
+- **List** the catalog: the base nodes and the published nodes.
 - **Define** a node from a plan, or find the node that has an equal plan key.
 - **Release** a node that the view server does not use any more.
 - **Subscribe** to the rows of a node, or **unsubscribe**.

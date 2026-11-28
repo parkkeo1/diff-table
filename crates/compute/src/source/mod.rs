@@ -64,6 +64,7 @@ use diff_table_data::Schema;
 use differential_dataflow::operators::arrange::arrangement::Arranged;
 use timely::dataflow::Scope;
 
+use crate::base::BuildContext;
 use crate::trace::{RowTrace, Time};
 
 mod feed;
@@ -153,15 +154,15 @@ pub trait SourceFactory: Send + Sync {
     /// Returns the schema of the rows.
     fn schema(&self) -> &Schema;
 
-    /// Builds the part of worker `index` of `peers` in `scope`.
+    /// Builds the part of one worker in `scope`. `context` gives the index of the worker, the
+    /// number of workers, and the dictionaries of the process.
     ///
     /// Every worker must build the same dataflow, so this method does not fail. A part that
     /// cannot start returns its error from its first [`Source::poll`].
     fn build<'scope>(
         &self,
         scope: Scope<'scope, Time>,
-        index: usize,
-        peers: usize,
+        context: &BuildContext<'_>,
     ) -> Built<'scope>;
 }
 

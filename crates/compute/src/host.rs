@@ -29,6 +29,7 @@ use timely::dataflow::operators::{CapabilitySet, Probe};
 use timely::progress::frontier::AntichainRef;
 use timely::worker::Worker;
 
+use crate::base::{Base, BaseNodes, BuildContext, BuiltinDataflow, BuiltinInput};
 use crate::compiler::{CompileError, InputNode, Output, compile};
 use crate::control::{Control, ControlLink};
 use crate::export::{ExportSpec, export};
@@ -129,6 +130,8 @@ struct Hosted {
     imports: Vec<ShutdownButton<CapabilitySet<Time>>>,
     /// The fault of a view node, and true when this worker has reported it.
     fault: Option<(Fault, bool)>,
+    /// True for a base node, which never drops.
+    base: bool,
     /// True after a drop. The inputs of the dataflow are closed and its imports are shut down.
     /// It stays until it finishes, because other workers can drop it at a later tick and need
     /// its progress here until then.
@@ -193,14 +196,25 @@ impl NodeHost {
         }
     }
 
-    /// Builds the part of the source node `node` on this worker, with `factory`. Every worker
-    /// must add the same sources, with the same nodes, before [`NodeHost::run`].
-    pub fn add_source(&mut self, worker: &mut Worker, node: NodeId, factory: &dyn SourceFactory) {
-        let (index, peers) = (worker.index(), worker.peers());
+    /// Builds the part of each base node on this worker, in order. Base node `i` is node `i`.
+    /// Every worker must add the same base nodes before [`NodeHost::run`].
+    pub fn add_base(&mut self, worker: &mut Worker, base: &BaseNodes) {
+        for (node, b) in base.iter() {
+            match b {
+                Base::Source(factory) => self.add_source(worker, node, &**factory),
+                Base::Dataflow(dataflow, inputs) => {
+                    self.add_dataflow(worker, node, &**dataflow, inputs);
+                }
+            }
+        }
+    }
+
+    fn add_source(&mut self, worker: &mut Worker, node: NodeId, factory: &dyn SourceFactory) {
+        let context = BuildContext::new(worker.index(), worker.peers(), &self.dictionaries);
         let dataflow = worker.next_dataflow_index();
         let probe = &self.source_probe;
         let (source, trace) = worker.dataflow::<Time, _, _>(|scope| {
-            let built = factory.build(scope, index, peers);
+            let built = factory.build(scope, &context);
             built.arranged.stream.clone().probe_with(probe);
             (built.source, built.arranged.trace)
         });
@@ -219,6 +233,61 @@ impl NodeHost {
                 bindings: None,
                 imports: Vec::new(),
                 fault: None,
+                base: true,
+                retiring: false,
+            },
+        );
+    }
+
+    /// Builds the part of the built-in dataflow `node` on this worker. It imports the
+    /// arrangements of `inputs`, which are earlier base nodes.
+    fn add_dataflow(
+        &mut self,
+        worker: &mut Worker,
+        node: NodeId,
+        builtin: &dyn BuiltinDataflow,
+        inputs: &[NodeId],
+    ) {
+        let imports: Vec<(RowTrace, Schema)> = inputs
+            .iter()
+            .map(|input| {
+                let state = self
+                    .hosted
+                    .get(&Dataflow::Node(*input))
+                    .and_then(|h| h.node.as_ref())
+                    .expect("base nodes come after their inputs");
+                (state.trace.clone(), state.schema.clone())
+            })
+            .collect();
+        let context = BuildContext::new(worker.index(), worker.peers(), &self.dictionaries);
+        let dataflow = worker.next_dataflow_index();
+        let probe = ProbeHandle::new();
+        let (trace, buttons) = worker.dataflow::<Time, _, _>(|scope| {
+            let mut buttons = Vec::with_capacity(imports.len());
+            let mut inputs = Vec::with_capacity(imports.len());
+            for ((mut trace, schema), name) in imports.into_iter().zip(builtin.inputs()) {
+                let (arranged, button) = trace.import_core(scope, name);
+                buttons.push(button);
+                inputs.push(BuiltinInput { arranged, schema });
+            }
+            let arranged = builtin.build(scope, inputs, &context);
+            arranged.stream.clone().probe_with(&probe);
+            (arranged.trace, buttons)
+        });
+        self.hosted.insert(
+            Dataflow::Node(node),
+            Hosted {
+                dataflow,
+                probe: Some(probe),
+                node: Some(NodeState {
+                    trace,
+                    schema: builtin.schema().clone(),
+                    bound: false,
+                }),
+                bindings: None,
+                imports: buttons,
+                fault: None,
+                base: true,
                 retiring: false,
             },
         );
@@ -439,6 +508,7 @@ impl NodeHost {
                 bindings,
                 imports,
                 fault: Some((fault, false)),
+                base: false,
                 retiring: false,
             },
         );
@@ -488,6 +558,7 @@ impl NodeHost {
                 bindings: None,
                 imports: vec![button],
                 fault: None,
+                base: false,
                 retiring: false,
             },
         );
@@ -528,8 +599,8 @@ impl NodeHost {
         let Some(h) = self.hosted.get_mut(&id) else {
             return;
         };
-        if h.probe.is_none() {
-            tracing::warn!(?id, "a source node does not drop");
+        if h.base {
+            tracing::warn!(?id, "a base node does not drop");
             return;
         }
         h.retiring = true;

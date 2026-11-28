@@ -15,6 +15,14 @@ There are two kinds of node:
 
 An application can also add a **built-in dataflow**: a node that it writes in Rust, with the operators of timely and differential dataflow. To the rest of the graph, a built-in dataflow looks like any other node.
 
+## Base nodes
+
+The source nodes and the built-in dataflows are the **base nodes** of a cluster. Every worker group builds them when a generation starts, before the coordinator sends any command. Each worker group lists the same base nodes in the same order, and base node *i* is node *i*. The coordinator refuses a worker group whose list is different.
+
+A built-in dataflow names the base nodes that it reads, and each one must come before it in the list. Each worker imports their arrangements and calls the code of the dataflow, which gives an arrangement of rows by key. So business logic that does not change can ship with the application, and clients build their views on top of it.
+
+A base node never drops. The code of a built-in dataflow is part of the application, as a source kind is. So a panic in it stops the worker group, and it does not fail alone as a view does.
+
 ## The graph
 
 The nodes and the links between them form the **graph**, which has no cycles. We call a node that other nodes read an **intermediary node**. This word describes how other nodes use it. It is not a separate kind of node.
@@ -35,7 +43,7 @@ The source kinds of the first version are **upsert sources**. An upsert source k
 
 ## The catalog and published names
 
-The **catalog** lists the nodes that users can read, with the schema of each one. Every source node is in the catalog. You add a view node to the catalog when you give it a **published name**. A plan can then read the node by that name, and the node stays in place even when no session uses it. A plan that only reads a node by its name is that node, so a client finds a source or a published node by defining such a plan.
+The **catalog** lists the nodes that users can read, with the schema of each one. Every base node is in the catalog, under its name. You add a view node to the catalog when you give it a **published name**. A plan can then read the node by that name, and the node stays in place even when no session uses it. A plan that only reads a node by its name is that node, so a client finds a base node or a published node by defining such a plan.
 
 When two plans differ only in their names or the names and default values of their parameters, the coordinator runs one node for both. We call this **plan reuse**.
 

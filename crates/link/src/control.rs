@@ -17,7 +17,7 @@ pub enum ControlRequest {
         /// A name of the view server, for logs and metrics.
         view_server: String,
     },
-    /// Lists the catalog: the source nodes and the published nodes.
+    /// Lists the catalog: the base nodes and the published nodes.
     List {
         /// The number of the request, for the answer.
         request: RequestId,
@@ -85,7 +85,7 @@ pub enum ControlEvent {
     Catalog {
         /// The number of the request.
         request: RequestId,
-        /// The source nodes and the published nodes, in the order of their names.
+        /// The base nodes and the published nodes, in the order of their names.
         nodes: Vec<PublishedNode>,
     },
     /// The answer to a define request.

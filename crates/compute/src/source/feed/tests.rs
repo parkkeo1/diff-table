@@ -24,9 +24,10 @@ fn run_part(
     mut done: impl FnMut(&SourceStats) -> bool,
 ) -> Vec<(Vec<u8>, Vec<u8>)> {
     let probe = ProbeHandle::new();
-    let (index, peers) = (worker.index(), worker.peers());
+    let dictionaries = Arc::default();
+    let context = BuildContext::new(worker.index(), worker.peers(), &dictionaries);
     let (mut part, mut trace) = worker.dataflow::<Time, _, _>(|scope| {
-        let built = source.build(scope, index, peers);
+        let built = source.build(scope, &context);
         built.arranged.stream.probe_with(&probe);
         (built.source, built.arranged.trace)
     });

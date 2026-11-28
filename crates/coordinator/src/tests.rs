@@ -24,7 +24,7 @@ fn member(group: u32, workers: usize) -> Member {
         workers,
         timely_address: format!("t{group}"),
         row_address: format!("r{group}"),
-        sources: sources(),
+        base: sources(),
     }
 }
 
@@ -33,7 +33,7 @@ fn started() -> Coordinator {
     let mut c = Coordinator::new(CoordinatorConfig {
         groups: 2,
         tick: Duration::from_millis(10),
-        sources: sources(),
+        base: sources(),
     })
     .expect("a valid config");
     c.join(member(0, 2)).expect("joins");
@@ -138,7 +138,7 @@ fn a_generation_starts_when_every_worker_group_joins() {
     let mut c = Coordinator::new(CoordinatorConfig {
         groups: 2,
         tick: Duration::from_millis(10),
-        sources: sources(),
+        base: sources(),
     })
     .expect("a valid config");
     // A session that opens before the generation waits for it.
@@ -154,8 +154,8 @@ fn a_generation_starts_when_every_worker_group_joins() {
         Err(JoinError::OutOfRange { .. })
     ));
     let mut other = member(0, 1);
-    other.sources.clear();
-    assert_eq!(c.join(other), Err(JoinError::Sources(GroupId::new(0))));
+    other.base.clear();
+    assert_eq!(c.join(other), Err(JoinError::Base(GroupId::new(0))));
 
     c.join(member(0, 1)).expect("joins");
     let out = c.take_outputs();

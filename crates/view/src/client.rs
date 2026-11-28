@@ -171,7 +171,7 @@ impl Keys {
 /// A request of a client.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientRequest {
-    /// Lists the catalog: the source nodes and the published nodes.
+    /// Lists the catalog: the base nodes and the published nodes.
     List {
         /// The number of the request, for the answer.
         request: u64,

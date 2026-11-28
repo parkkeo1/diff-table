@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use diff_table_compute::source::SourceFactory;
+use diff_table_compute::base::BaseNodes;
 use diff_table_coordinator::{ConfigError, Coordinator, CoordinatorConfig};
 use diff_table_data::Dictionaries;
 use diff_table_link::channel::{self, ControlClient, RowClient};
@@ -47,8 +47,8 @@ impl Default for LocalConfig {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartError {
-    /// The sources do not make a valid cluster.
-    #[error("the sources do not make a valid cluster")]
+    /// The base nodes do not make a valid cluster.
+    #[error("the base nodes do not make a valid cluster")]
     Config(#[from] ConfigError),
     /// The worker group did not start.
     #[error("the worker group did not start")]
@@ -69,14 +69,16 @@ pub enum StartError {
 /// ```
 /// use std::sync::Arc;
 ///
+/// use diff_table::compute::base::BaseNodes;
 /// use diff_table::compute::source::FeedSource;
 /// use diff_table::data::{Column, DataType, Field, Schema};
 /// use diff_table::view::{ClientEvent, ClientRequest};
 /// use diff_table::{LocalCluster, LocalConfig};
 ///
 /// let schema = Schema::new(vec![Column::new(Field::new("id", DataType::Int64, false))])?;
-/// let orders = Arc::new(FeedSource::new("orders", schema));
-/// let cluster = LocalCluster::start(LocalConfig::default(), vec![orders])?;
+/// let mut base = BaseNodes::new();
+/// base.add_source(Arc::new(FeedSource::new("orders", schema)))?;
+/// let cluster = LocalCluster::start(LocalConfig::default(), base)?;
 ///
 /// let client = cluster.connect();
 /// // Wait until the view server has its compute session.
@@ -108,22 +110,16 @@ struct Threads {
 }
 
 impl LocalCluster {
-    /// Starts a cluster whose worker group builds `sources`. Source `i` is node `i`.
+    /// Starts a cluster whose worker group builds the base nodes `base`.
     ///
     /// # Errors
     ///
-    /// Returns an error if two sources have the same name, or if a thread does not start.
-    pub fn start(
-        config: LocalConfig,
-        sources: Vec<Arc<dyn SourceFactory>>,
-    ) -> Result<Self, StartError> {
+    /// Returns an error if a thread does not start.
+    pub fn start(config: LocalConfig, base: BaseNodes) -> Result<Self, StartError> {
         let coordinator = Coordinator::new(CoordinatorConfig {
             groups: 1,
             tick: config.tick,
-            sources: sources
-                .iter()
-                .map(|s| (s.name().to_owned(), s.schema().clone()))
-                .collect(),
+            base: base.schemas(),
         })?;
         let (accept, accepted) = flume::unbounded();
         let coordinator = coordinator::spawn(coordinator, accepted)?;
@@ -137,7 +133,7 @@ impl LocalCluster {
                 row_address: ROW_ADDRESS.into(),
                 outbox: OutboxConfig::default(),
             },
-            sources,
+            base,
             group_end,
         )?;
         let connect = LocalConnect {

@@ -46,6 +46,7 @@ use rustc_hash::FxHasher;
 use timely::dataflow::Scope;
 
 use super::{Built, Records, Source, SourceError, SourceFactory, SourceStats, Upserter};
+use crate::base::BuildContext;
 use crate::trace::{Row, Time};
 
 /// The settings of a feed.
@@ -144,9 +145,9 @@ impl SourceFactory for FeedSource {
     fn build<'scope>(
         &self,
         scope: Scope<'scope, Time>,
-        index: usize,
-        peers: usize,
+        context: &BuildContext<'_>,
     ) -> Built<'scope> {
+        let (index, peers) = (context.index, context.peers);
         let (upserter, arranged) = Upserter::build(scope, &format!("Feed:{}", self.name));
         let partitions = (0..self.shared.partitions.len())
             .filter(|p| p % peers == index)

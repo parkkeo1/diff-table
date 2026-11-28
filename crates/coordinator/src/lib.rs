@@ -35,7 +35,7 @@
 //! let mut coordinator = Coordinator::new(CoordinatorConfig {
 //!     groups: 1,
 //!     tick: Duration::from_millis(100),
-//!     sources: Vec::new(),
+//!     base: Vec::new(),
 //! })?;
 //! let session = coordinator.open("view-server-1".into());
 //! coordinator.join(Member {
@@ -43,7 +43,7 @@
 //!     workers: 4,
 //!     timely_address: "10.0.0.1:2101".into(),
 //!     row_address: "10.0.0.1:2102".into(),
-//!     sources: Vec::new(),
+//!     base: Vec::new(),
 //! })?;
 //! let outputs = coordinator.take_outputs();
 //! // The worker group starts the first generation, and the session opens.
@@ -78,9 +78,10 @@ pub struct CoordinatorConfig {
     pub groups: usize,
     /// The time between two ticks of the cluster.
     pub tick: Duration,
-    /// The source nodes of the cluster, in order, with their names and schemas. Source `i` is
-    /// node `i`, and every worker group must build these sources.
-    pub sources: Vec<(String, Schema)>,
+    /// The base nodes of the cluster, in order, with their names and schemas: the source
+    /// nodes and the built-in dataflows. Base node `i` is node `i`, and every worker group
+    /// must build these base nodes.
+    pub base: Vec<(String, Schema)>,
 }
 
 /// Why a configuration is not valid.
@@ -90,9 +91,9 @@ pub enum ConfigError {
     /// A cluster needs at least one worker group.
     #[error("the cluster has no worker groups")]
     NoGroups,
-    /// Two sources have the same name.
-    #[error("two sources have the name {0:?}")]
-    DuplicateSource(String),
+    /// Two base nodes have the same name.
+    #[error("two base nodes have the name {0:?}")]
+    Duplicate(String),
 }
 
 /// Why the coordinator refused a worker group that joined.
@@ -110,9 +111,9 @@ pub enum JoinError {
     /// A worker group with the same ID is already in the cluster.
     #[error("worker group {0} is already in the cluster")]
     Duplicate(GroupId),
-    /// The worker group builds other sources than the cluster has.
-    #[error("worker group {0} builds sources that are different from the sources of the cluster")]
-    Sources(GroupId),
+    /// The worker group builds other base nodes than the cluster has.
+    #[error("worker group {0} builds base nodes that are different from those of the cluster")]
+    Base(GroupId),
     /// The worker group has no timely workers.
     #[error("worker group {0} has no workers")]
     NoWorkers(GroupId),
@@ -232,8 +233,8 @@ struct Export {
 #[derive(Debug)]
 pub struct Coordinator {
     config: CoordinatorConfig,
-    /// The catalog of the sources alone, which each generation starts with.
-    sources: Catalog,
+    /// The catalog of the base nodes alone, which each generation starts with.
+    base: Catalog,
     dictionaries: Dictionaries,
     members: BTreeMap<GroupId, Member>,
     /// The running generation, if any.
@@ -242,7 +243,7 @@ pub struct Coordinator {
     /// The number of timely workers in the running generation.
     workers: usize,
     next_command: u64,
-    /// The sources and the published nodes of the running generation.
+    /// The base nodes and the published nodes of the running generation.
     catalog: Catalog,
     names: FxHashMap<String, NodeId>,
     by_key: FxHashMap<PlanKey, NodeId>,
@@ -261,20 +262,20 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if the cluster has no worker groups, or if two sources have the same
-    /// name.
+    /// Returns an error if the cluster has no worker groups, or if two base nodes have the
+    /// same name.
     pub fn new(config: CoordinatorConfig) -> Result<Self, ConfigError> {
         if config.groups == 0 {
             return Err(ConfigError::NoGroups);
         }
-        let mut sources = Catalog::new();
+        let mut base = Catalog::new();
         let mut names = FxHashSet::default();
         let dictionaries = Dictionaries::new();
-        for (name, schema) in &config.sources {
+        for (name, schema) in &config.base {
             if !names.insert(name.as_str()) {
-                return Err(ConfigError::DuplicateSource(name.clone()));
+                return Err(ConfigError::Duplicate(name.clone()));
             }
-            sources.add(
+            base.add(
                 name.clone(),
                 schema.columns().iter().map(|c| c.field.clone()).collect(),
             );
@@ -285,8 +286,8 @@ impl Coordinator {
             }
         }
         Ok(Self {
-            catalog: sources.clone(),
-            sources,
+            catalog: base.clone(),
+            base,
             config,
             dictionaries,
             members: BTreeMap::new(),
@@ -364,8 +365,8 @@ impl Coordinator {
         if self.members.contains_key(&group) {
             return Err(JoinError::Duplicate(group));
         }
-        if member.sources != self.config.sources {
-            return Err(JoinError::Sources(group));
+        if member.base != self.config.base {
+            return Err(JoinError::Base(group));
         }
         if member.workers == 0 {
             return Err(JoinError::NoWorkers(group));
@@ -460,15 +461,15 @@ impl Coordinator {
         self.reset_graph();
     }
 
-    /// Forgets every node and export, and adds the source nodes again.
+    /// Forgets every node and export, and adds the base nodes again.
     fn reset_graph(&mut self) {
-        self.catalog = self.sources.clone();
+        self.catalog = self.base.clone();
         self.names.clear();
         self.by_key.clear();
         self.nodes.clear();
         self.exports.clear();
-        for (i, (name, schema)) in self.config.sources.iter().enumerate() {
-            let id = NodeId::new(u64::try_from(i).expect("the sources fit in u64"));
+        for (i, (name, schema)) in self.config.base.iter().enumerate() {
+            let id = NodeId::new(u64::try_from(i).expect("the base nodes fit in u64"));
             let mut node = Node::new(None, Vec::new(), 0);
             node.name = Some(name.clone());
             node.pinned = true;
@@ -481,7 +482,7 @@ impl Coordinator {
             self.names.insert(name.clone(), id);
             self.nodes.insert(id, node);
         }
-        self.next_node = u64::try_from(self.config.sources.len()).expect("the sources fit in u64");
+        self.next_node = u64::try_from(self.config.base.len()).expect("the base nodes fit in u64");
     }
 
     // The control links.
