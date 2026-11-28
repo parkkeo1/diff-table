@@ -16,7 +16,7 @@ A client talks to a view server in a **client session**. The session is one stre
 
 A **viewport** is what one client sees of one node: the node, the parameter values that the client chose, and the matching rows. Viewports with the same values share a binding. For each binding, the view server keeps the current rows in a **store**.
 
-A viewport gets a **snapshot** of all its rows when its store is ready, and after that a diff for each tick. When a client changes the values of a viewport, the viewport keeps its old rows until the new store is ready. Then the client gets only the difference between the two.
+A viewport gets a **snapshot** of all its rows when its store is ready, and after that a diff for each tick. When a client changes the values of a viewport, the viewport keeps its old rows until the new store is ready. Then the client gets only the difference between the two. If the same tick also changed the old rows, the client gets a new snapshot instead.
 
 ## Ticks reach a session at once
 

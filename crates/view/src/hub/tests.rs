@@ -3,6 +3,7 @@ use diff_table_link::{BatchBuilder, Generation, GroupAddress};
 use diff_table_plan::{col, lit, param, source};
 
 use super::*;
+use crate::Keys;
 
 const SESSION: SessionId = SessionId::new(3);
 const CLIENT: ClientId = 1;
@@ -451,6 +452,64 @@ fn a_viewport_keeps_its_rows_until_its_new_values_are_ready_and_then_gets_one_di
             node: ComputeNode::new(10),
             binding: first
         }]
+    );
+}
+
+#[test]
+fn a_viewport_that_moves_in_a_tick_that_changes_its_old_rows_gets_a_snapshot() {
+    let mut hub = hub();
+    let node = define(&mut hub, CLIENT, paged(), 10);
+    let out = open(&mut hub, CLIENT, 1, node, &[("min", 5)]);
+    let export = subscribed(&out, SESSION);
+    let bind = |out: &[Output]| {
+        control(out)
+            .iter()
+            .find_map(|r| match r {
+                ControlRequest::Bind { binding, .. } => Some(*binding),
+                _ => None,
+            })
+            .expect("a bind request")
+    };
+    let first = bind(&out);
+    let a = bound_key(SESSION, first, b"a");
+    send_rows(&mut hub, 0, export, &[(&a, b"old", 0, 1)]);
+    hub.control(ControlEvent::Bound {
+        node: ComputeNode::new(10),
+        binding: first,
+        time: 0,
+    });
+    for group in 0..2 {
+        progress(&mut hub, group, export, 1);
+    }
+    hub.take_outputs();
+
+    hub.client(
+        CLIENT,
+        ClientRequest::Set {
+            viewport: ViewportId::new(1),
+            params: vec![("min".into(), Literal::Int(7))],
+        },
+    );
+    let second = bind(&hub.take_outputs());
+    hub.control(ControlEvent::Bound {
+        node: ComputeNode::new(10),
+        binding: second,
+        time: 1,
+    });
+    // In the tick that makes the new binding ready, the old binding gets a row that the
+    // client never saw, and the new binding does not have it.
+    let c = bound_key(SESSION, first, b"c");
+    let b = bound_key(SESSION, second, b"b");
+    send_rows(&mut hub, 0, export, &[(&c, b"y", 1, 1)]);
+    send_rows(&mut hub, 1, export, &[(&b, b"x", 1, 1)]);
+    for group in 0..2 {
+        progress(&mut hub, group, export, 2);
+    }
+    // A diff from the old rows would remove `c`, which the client does not have. So the
+    // client gets the new rows as a snapshot.
+    assert_eq!(
+        updates(&hub.take_outputs(), CLIENT),
+        [(2, vec![(1, snapshot(&[(b"b", b"x")]))])]
     );
 }
 

@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::arrow::Encoder;
 use crate::client::{
-    CatalogNode, Change, ClientEvent, ClientId, ClientRequest, Keys, NodeId, Rows, ViewportId,
+    CatalogNode, Change, ClientEvent, ClientId, ClientRequest, NodeId, Rows, ViewportId,
     ViewportUpdate,
 };
 use crate::store::{Store, apply};
@@ -850,12 +850,23 @@ impl Hub {
                     .diff
                     .clone()
                     .map(|(remove, upsert)| (None, Change::Diff { remove, upsert })),
+                // A viewport that moves gets the difference from the rows that it shows. The
+                // old store shows them only if this tick did not change it. Otherwise the
+                // client gets a snapshot, which replaces its rows.
                 (Some(shown), Some(store)) => {
-                    let (remove, upsert) = n.ready(shown).map_or_else(
-                        || (Keys::default(), store.snapshot(encoder)),
-                        |old| old.difference(store, encoder),
-                    );
-                    Some((params(&v.target), Change::Diff { remove, upsert }))
+                    let change = match n.ready(shown) {
+                        Some(old) if old.diff.is_none() => {
+                            let (remove, upsert) = old.difference(store, encoder);
+                            Change::Diff { remove, upsert }
+                        }
+                        _ => Change::Snapshot(
+                            snapshots
+                                .entry((v.node, &v.target))
+                                .or_insert_with(|| store.snapshot(encoder))
+                                .clone(),
+                        ),
+                    };
+                    Some((params(&v.target), change))
                 }
                 // A viewport that moves keeps the diffs of the rows that it shows.
                 (Some(shown), None) => n
