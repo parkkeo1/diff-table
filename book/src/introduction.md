@@ -13,6 +13,8 @@ Under the hood, diff-table runs on [timely dataflow] and [differential dataflow]
 - Roles that run the computation, coordinate it, and serve clients, in one process or in many.
 - A client protocol that any language can use, and a client library in Rust.
 
+So diff-table is a library for building these applications, not an application you install and run. Your own program brings the data in, runs the cluster, and serves clients, and it owns its runtime, configuration, and deployment. The demo is one such program, and the [FAQ](./faq.md#why-doesnt-the-library-have-a-runtime-or-config-files) explains why.
+
 ## Who This Book Is For
 
 This book is for developers who build applications with diff-table. We assume you know Rust. You don't need to know timely or differential dataflow. Where we use their terms, such as *worker*, *arrangement*, and *frontier*, they mean the same thing they mean there.

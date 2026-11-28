@@ -11,6 +11,8 @@ diff-table lets you define views over fast-changing data, with filters, joins, a
 
 diff-table updates each view from the changes to its inputs rather than recomputing it, and clients watching the same view share one copy of it. It's meant for live dashboards and UIs, where many users watch the same data, or views derived from it.
 
+diff-table is a library for building those applications, not one you install and run. Your own program brings the data in, runs the cluster, and serves clients, and the demo below is one example.
+
 ## Status
 
 diff-table is in active development, so expect breaking changes between minor versions before 1.0. I'm still learning Rust, so it's built with a lot of AI help to start. I expect to rewrite parts and make improvements by hand more and more as I go.
