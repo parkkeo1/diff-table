@@ -5,23 +5,7 @@
 [![CI](https://github.com/parkkeo1/diff-table/actions/workflows/ci.yml/badge.svg)](https://github.com/parkkeo1/diff-table/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/crates/l/diff-table.svg)](https://github.com/parkkeo1/diff-table/blob/main/LICENSE)
 
-Live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
-
-diff-table is a library for defining views over fast-changing data, with filters, joins, aggregations, and sorts, and keeping them up to date as the data changes. When a client starts watching a view, it gets all the rows once, then only the rows that changed.
-
-diff-table updates each view from the changes to its inputs rather than recomputing it, and clients watching the same view share one copy of it. It's meant for live dashboards and UIs, where many users watch the same data, or views derived from it.
-
-diff-table isn't a standalone application. You use it in your own Rust application, which provides the data sources, runs the cluster, and serves clients.
-
-## Features
-
-- **Incremental views.** Filters, projections, aggregations, sorts, pages, and lookup joins, defined with plans in the style of Polars.
-- **Live updates.** A client gets a snapshot of a view, then only the rows that change at each tick.
-- **Parameters.** One view serves many viewers with different filters or page ranges, and they share its computation.
-- **Shared work.** Views can read published views, and two clients that define the same plan share one view.
-- **One process or many.** The same code runs a cluster in one process or across machines over TCP.
-- **Client protocol.** ConnectRPC over HTTP, with rows in the Arrow format, for clients in any language. A Rust client is included.
-- **Fault isolation.** A view that fails is removed on its own, and a slow client loses only its own session.
+diff-table is a library for building applications that serve live, ticking tables as incremental views. Built on top of [timely] and [differential dataflow], it lets clients add views on the fly and watch them update live. Views are written as [Polars]-style plans with filters, aggregations, joins, and sorts. Views can build on other views, forming a graph that timely dataflow spreads across workers and processes. Viewers with different filters or page ranges share one view's computation, and each client receives a view as a snapshot, then a stream of diffs.
 
 ## Status
 
@@ -65,5 +49,8 @@ The Rust code of the client protocol is generated from the `.proto` files and co
 [MIT](https://github.com/parkkeo1/diff-table/blob/main/LICENSE)
 
 [book]: https://parkkeo1.github.io/diff-table/
+[timely]: https://github.com/TimelyDataflow/timely-dataflow
+[differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow
+[Polars]: https://pola.rs
 [quick-start]: https://parkkeo1.github.io/diff-table/start/quick-start.html
 [Buf CLI]: https://buf.build/docs/cli/

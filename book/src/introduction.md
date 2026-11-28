@@ -1,28 +1,20 @@
 # Introduction
 
-diff-table is a Rust library for live, ticking tables. You define views over fast-changing data, with filters, joins, aggregations, and sorts, and diff-table keeps them up to date as the data changes. When a client starts watching a view, it gets all the rows once, then only the rows that changed.
+diff-table is a library for building applications that serve live, ticking tables as incremental views. Built on top of [timely] and [differential dataflow], it lets clients add views on the fly and watch them update live. Views are written as [Polars]-style plans with filters, aggregations, joins, and sorts. Views can build on other views, forming a graph that timely dataflow spreads across workers and processes. Viewers with different filters or page ranges share one view's computation, and each client receives a view as a snapshot, then a stream of diffs.
 
-The usual way to keep a view current is to compute it again, for example by polling an OLAP database with the same queries over and over. That repeats work, and it gets slower as the data grows. diff-table updates each view from the changes to its inputs instead, and clients watching the same view share one copy of it. It's meant for live dashboards and UIs, where many users watch the same data, or views derived from it.
+## Motivation
 
-Live views over trading data are a good example. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made. The [demo](./start/demo.md) is a small version of this.
+A common way to build data-dense UIs is to query the backend over and over to keep each view up to date, often through a REST API in front of an OLAP database. Each refresh runs the whole query again, even when only a few rows changed. So the same work repeats, it grows with the data, and a view is only as fresh as its last poll. With many users watching, the same queries run many times over.
 
-diff-table is built on [timely dataflow] and [differential dataflow]. Differential dataflow does the incremental part: when an input changes, it computes how each output changes, without computing the whole output again.
+_Incremental view maintenance_ is an alternative to the polling pattern. When an input changes, only the change to each view is computed, rather than the whole view again. Many systems are already built around this idea, such as [Materialize], [RisingWave], [Feldera], and [Arroyo].
 
-diff-table isn't a standalone application. You use it in your own Rust application, which provides the data sources, runs the cluster, and serves clients.
+Live views over trading data are a good use case for incremental computation. In today's markets, datasets often change thousands or even millions of times a second as new events unfold and prices move. Users need to join, transform, and aggregate that data from many sources into real-time views, and to build on views that others have already made.
 
-## Features
-
-- **Incremental views.** Filters, projections, aggregations, sorts, pages, and lookup joins, defined with plans in the style of [Polars].
-- **Live updates.** A client gets a snapshot of a view, then only the rows that change at each tick.
-- **Parameters.** One view serves many viewers with different filters or page ranges, and they share its computation.
-- **Shared work.** Views can read published views, and two clients that define the same plan share one view.
-- **One process or many.** The same code runs a cluster in one process or across machines over TCP.
-- **Client protocol.** ConnectRPC over HTTP, with rows in the Arrow format, for clients in any language. A Rust client is included.
-- **Fault isolation.** A view that fails is removed on its own, and a slow client loses only its own session.
+diff-table is also built around incremental views, but as a library rather than a full database or service. It deliberately lacks [SQL support][against-sql]; views are instead defined with Polars-style plans. It aims to provide reusable building blocks for defining, running, and managing views as a dynamic graph of dataflows rather than a static, pre-defined pipeline.
 
 ## Who This Book Is For
 
-This book is for developers who build applications with diff-table. We assume you know Rust. You don't need to know timely or differential dataflow. Where we use their terms, such as *worker*, *arrangement*, and *frontier*, they mean the same thing they mean there.
+This book is for developers who are interested in building applications with diff-table. We assume you know Rust. You don't need to know timely or differential dataflow. Where we use their terms, such as *worker*, *arrangement*, and *frontier*, they mean the same thing they mean there.
 
 ## Inspiration
 
@@ -30,7 +22,7 @@ diff-table builds on ideas from:
 
 - [timely dataflow] and [differential dataflow], plus Frank McSherry's [blog], including [Towards a Vectorized, Interpreted Differential Dataflow][vectorized].
 - [Materialize], a real-time data platform for incrementally updated SQL views, also built on timely and differential dataflow.
-- [DBSP], Feldera's core incremental view engine in Rust.
+- [DBSP], Feldera's incremental view engine in Rust.
 - [Incremental], Jane Street's OCaml library for incremental computation.
 - Jamie Brandon's [An Opinionated Map of Incremental and Streaming Systems][map].
 
@@ -50,6 +42,7 @@ The book has five parts. You don't need to read them in order.
 
 For every type and function, see the API reference on [docs.rs](https://docs.rs/diff-table).
 
+[timely]: https://github.com/TimelyDataflow/timely-dataflow
 [timely dataflow]: https://github.com/TimelyDataflow/timely-dataflow
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow
 [Polars]: https://pola.rs
@@ -59,3 +52,7 @@ For every type and function, see the API reference on [docs.rs](https://docs.rs/
 [map]: https://www.scattered-thoughts.net/writing/an-opinionated-map-of-incremental-and-streaming-systems/
 [blog]: https://github.com/frankmcsherry/blog
 [vectorized]: https://github.com/frankmcsherry/blog/blob/master/posts/2026-11-12.md
+[RisingWave]: https://github.com/risingwavelabs/risingwave
+[Feldera]: https://github.com/feldera/feldera
+[Arroyo]: https://github.com/ArroyoSystems/arroyo
+[against-sql]: https://www.scattered-thoughts.net/writing/against-sql/
