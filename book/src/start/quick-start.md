@@ -4,7 +4,7 @@ In this chapter, we'll build a small program that runs a cluster in one process,
 
 ## Setup
 
-First, we add diff-table to `Cargo.toml`:
+First, we add [diff-table from crates.io](https://crates.io/crates/diff-table) to `Cargo.toml`:
 
 ```toml
 [dependencies]

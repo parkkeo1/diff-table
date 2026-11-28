@@ -1,5 +1,10 @@
 # diff-table
 
+[![crates.io](https://img.shields.io/crates/v/diff-table.svg)](https://crates.io/crates/diff-table)
+[![docs.rs](https://img.shields.io/docsrs/diff-table)](https://docs.rs/diff-table)
+[![CI](https://github.com/parkkeo1/diff-table/actions/workflows/ci.yml/badge.svg)](https://github.com/parkkeo1/diff-table/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/crates/l/diff-table.svg)](https://github.com/parkkeo1/diff-table/blob/main/LICENSE)
+
 Live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
 
 diff-table lets you define views over fast-changing data, with filters, joins, aggregations, and sorts, and keeps them up to date as the data changes. A client that watches a view gets a snapshot of its rows first, and then only the rows that change.
