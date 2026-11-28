@@ -7,9 +7,7 @@
 
 Live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
 
-diff-table lets you define views over fast-changing data, with filters, joins, aggregations, and sorts, and keeps them up to date as the data changes. A client that watches a view gets a snapshot of its rows first, and then only the rows that change.
-
-Each view is updated by just what changed, and all the clients watching it share that work. That makes diff-table a good fit for dashboards and UIs where many people watch the same live data.
+diff-table lets you define views over fast-changing data, with filters, joins, aggregations, and sorts, and keeps them up to date as the data changes. When a client starts watching a view, it gets all the rows once, then only the rows that changed. diff-table updates each view from the changes to its inputs rather than recomputing it, and clients watching the same view share one copy of it. It's meant for live dashboards and UIs, where lots of people watch the same data.
 
 ## Status
 
