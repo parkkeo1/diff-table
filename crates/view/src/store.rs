@@ -8,10 +8,10 @@ use diff_table_plan::BindingId;
 use rustc_hash::FxHashMap;
 
 use crate::arrow::Encoder;
-use crate::client::{Bytes, Keys, Rows};
+use crate::client::{Keys, RowBytes, Rows};
 
 /// The keys that an apply removes from one store, and the rows that it adds or replaces.
-type Changes = (Vec<Bytes>, Vec<(Bytes, Bytes)>);
+type Changes = (Vec<RowBytes>, Vec<(RowBytes, RowBytes)>);
 
 /// The bytes at the start of each key of a node with parameters: the cluster binding ID.
 const BINDING_BYTES: usize = 8;
@@ -19,7 +19,7 @@ const BINDING_BYTES: usize = 8;
 /// The rows of one binding at the time of the hub. A node with no parameters has one store.
 #[derive(Debug, Default)]
 pub(crate) struct Store {
-    rows: BTreeMap<Bytes, Bytes>,
+    rows: BTreeMap<RowBytes, RowBytes>,
     /// The first time that has the rows of the binding, from the coordinator.
     pub(crate) bound_at: Option<Time>,
     /// True when the store has all its rows, so viewports can show them.
@@ -34,7 +34,7 @@ impl Store {
         Rows::new(
             self.rows
                 .iter()
-                .map(|(k, r)| (Bytes::clone(k), Bytes::clone(r)))
+                .map(|(k, r)| (RowBytes::clone(k), RowBytes::clone(r)))
                 .collect(),
             encoder,
         )
@@ -52,7 +52,7 @@ impl Store {
             .rows
             .iter()
             .filter(|(k, r)| self.rows.get(*k) != Some(*r))
-            .map(|(k, r)| (Bytes::clone(k), Bytes::clone(r)))
+            .map(|(k, r)| (RowBytes::clone(k), RowBytes::clone(r)))
             .collect();
         (Keys::new(remove), Rows::new(upsert, encoder))
     }
@@ -125,9 +125,9 @@ pub(crate) fn apply(
                 let k = store
                     .rows
                     .get_key_value(at)
-                    .map_or_else(|| Bytes::from(at), |(k, _)| Bytes::clone(k));
-                let r = Bytes::from(r);
-                store.rows.insert(Bytes::clone(&k), Bytes::clone(&r));
+                    .map_or_else(|| RowBytes::from(at), |(k, _)| RowBytes::clone(k));
+                let r = RowBytes::from(r);
+                store.rows.insert(RowBytes::clone(&k), RowBytes::clone(&r));
                 upsert.push((k, r));
             }
         }

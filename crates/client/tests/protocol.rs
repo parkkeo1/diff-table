@@ -7,12 +7,15 @@ use std::time::Duration;
 
 use arrow_array::cast::AsArray;
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
+use connectrpc::ErrorCode;
+use connectrpc::client::{ClientConfig, HttpClient};
 use diff_table::compute::base::BaseNodes;
 use diff_table::compute::source::{Feed, FeedSource};
 use diff_table::data::{Column, DataType, Field, RowWriter, Schema};
 use diff_table::plan::{Plan, source};
 use diff_table::{LocalCluster, LocalConfig};
-use diff_table_client::{Event, Events, connect};
+use diff_table_api::proto::diff_table::v1 as pb;
+use diff_table_client::{Event, Events, ViewportId, connect};
 use diff_table_server::Server;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -130,7 +133,7 @@ async fn open(address: &str) -> Events {
         other => panic!("not defined: {other:?}"),
     };
     client
-        .open(0, node, Vec::new())
+        .open(ViewportId::new(0), node, Vec::new())
         .await
         .expect("the call works");
     // The client half can go: the session stays open while its events do.
@@ -169,11 +172,13 @@ async fn a_large_snapshot_comes_in_parts() {
     for id in 0..600 {
         push(&feed, id, &text);
     }
-    // Wait until the source holds every row, so the first snapshot has them all.
-    while feed.pushed() < 600 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    // A first session waits until the node has every row. Then the first update of a second
+    // session is a snapshot of all of them.
+    let mut first = open(&address).await;
+    let mut seen = Viewport::default();
+    while seen.rows.len() < 600 {
+        update(&mut first, &mut seen).await;
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
     let mut events = open(&address).await;
 
     let mut viewport = Viewport::default();
@@ -183,6 +188,22 @@ async fn a_large_snapshot_comes_in_parts() {
         viewport.parts > 1,
         "about 6 MiB of rows need more than one part"
     );
-    drop(events);
+    drop((first, events));
+    cluster.stop().expect("the cluster stops");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_for_an_unknown_session_fails_with_not_found() {
+    let (cluster, _feed) = start();
+    let address = serve(&cluster).await;
+    let config = ClientConfig::new(address.parse().expect("a valid URL"));
+    let rpc = pb::ViewServiceClient::new(HttpClient::plaintext(), config);
+    let request = pb::CloseRequest {
+        session: 999,
+        viewport: 0,
+        ..Default::default()
+    };
+    let error = rpc.close(request).await.expect_err("no session 999");
+    assert_eq!(error.code, ErrorCode::NotFound);
     cluster.stop().expect("the cluster stops");
 }

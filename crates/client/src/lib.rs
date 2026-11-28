@@ -5,14 +5,16 @@
 //! You can use the two halves in different tasks. The session closes when you drop `Events`.
 //!
 //! The answers to requests come as events. [`Client::list`] and [`Client::define`] return the
-//! number of their request, and the answer event has the same number.
+//! ID of their request, and the answer event has the same ID. The view server answers a request
+//! that it refuses with an [`Event::Error`], so an `Err` from a call means only that the call
+//! failed.
 //!
 //! Rows come as [`Change`] events, one or more for each viewport, and then a [`Event::Tick`].
 //! Apply the changes when the tick comes, so that every viewport shows the same time.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), diff_table_client::Error> {
-//! use diff_table_client::{Event, connect};
+//! use diff_table_client::{Event, ViewportId, connect};
 //! use diff_table_plan::{Plan, source};
 //!
 //! let (client, mut events) = connect("http://127.0.0.1:8080").await?;
@@ -21,7 +23,7 @@
 //!     if let Event::Defined { request: r, node, .. } = event
 //!         && r == request
 //!     {
-//!         client.open(0, node, Vec::new()).await?;
+//!         client.open(ViewportId::new(0), node, Vec::new()).await?;
 //!     }
 //! }
 //! # Ok(())
@@ -49,25 +51,73 @@ use pb::session_event::Event as Kind;
 #[non_exhaustive]
 pub enum Error {
     /// A URL is not valid.
-    #[error("the URL is not valid: {0}")]
+    #[error("the URL is not valid")]
     Url(#[from] http::uri::InvalidUri),
     /// The call failed, or the server ended the session with an error.
     #[error(transparent)]
     Rpc(#[from] ConnectError),
     /// The server sent a message that does not convert to the plan IR.
-    #[error("the server sent a message that does not convert: {0}")]
+    #[error("the server sent a message that does not convert")]
     Convert(#[from] ConvertError),
     /// The server did not follow the protocol.
     #[error("the server did not follow the protocol: {0}")]
     Protocol(&'static str),
 }
 
+/// Makes a newtype for the ID of one kind of thing, so that IDs of different kinds do not mix.
+macro_rules! id {
+    ($(#[$doc:meta])* $name:ident($int:ty)) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name($int);
+
+        impl $name {
+            /// Makes the ID with the number `id`.
+            #[must_use]
+            pub const fn new(id: $int) -> Self {
+                Self(id)
+            }
+
+            /// Returns the number of the ID.
+            #[must_use]
+            pub const fn get(self) -> $int {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+id!(
+    /// The ID of a session in its view server.
+    SessionId(u64)
+);
+id!(
+    /// The ID of a request of [`Client::list`] or [`Client::define`]. Its answer has the same
+    /// ID.
+    RequestId(u64)
+);
+id!(
+    /// The ID of a node in the view server. [`Event::Defined`] gives it.
+    NodeId(u64)
+);
+id!(
+    /// The ID of a viewport, which the client picks. It is unique in its session.
+    ViewportId(u32)
+);
+
 type Stream = ServerStream<
     <HttpClient as ClientTransport>::ResponseBody,
     pb::__buffa::view::SessionEventView<'static>,
 >;
 
-/// Opens a session on the view server at `url`, such as `http://127.0.0.1:8080`.
+/// Opens a session on the view server at `url`, such as `http://127.0.0.1:8080`, over plain
+/// HTTP. For TLS or other settings, use [`connect_with`].
 ///
 /// The client then sends its requests to the address that the view server gives in the first
 /// event of the session.
@@ -77,7 +127,16 @@ type Stream = ServerStream<
 /// Returns an error if a URL is not valid, if the call fails, or if the first event is not
 /// the one that opens the session.
 pub async fn connect(url: &str) -> Result<(Client, Events), Error> {
-    let http = HttpClient::plaintext();
+    connect_with(HttpClient::plaintext(), url).await
+}
+
+/// Opens a session as [`connect`] does, with the HTTP client `http`, for example one with TLS.
+///
+/// # Errors
+///
+/// Returns an error if a URL is not valid, if the call fails, or if the first event is not
+/// the one that opens the session.
+pub async fn connect_with(http: HttpClient, url: &str) -> Result<(Client, Events), Error> {
     let rpc = pb::ViewServiceClient::new(http.clone(), ClientConfig::new(url.parse()?));
     let mut stream = rpc.session(pb::SessionRequest::default()).await?;
     let first = stream
@@ -91,7 +150,7 @@ pub async fn connect(url: &str) -> Result<(Client, Events), Error> {
     let rpc = pb::ViewServiceClient::new(http, ClientConfig::new(opened.address.parse()?));
     let client = Client {
         rpc,
-        session: opened.session,
+        session: SessionId::new(opened.session),
         next_request: AtomicU64::new(0),
     };
     Ok((client, Events { stream }))
@@ -100,33 +159,33 @@ pub async fn connect(url: &str) -> Result<(Client, Events), Error> {
 /// Sends the requests of a session. See the [crate docs](crate).
 pub struct Client {
     rpc: pb::ViewServiceClient<HttpClient>,
-    session: u64,
+    session: SessionId,
     next_request: AtomicU64,
 }
 
 impl Client {
     /// Returns the ID of the session in its view server.
     #[must_use]
-    pub fn session(&self) -> u64 {
+    pub fn session(&self) -> SessionId {
         self.session
     }
 
-    fn request(&self) -> u64 {
-        self.next_request.fetch_add(1, Ordering::Relaxed)
+    fn request(&self) -> RequestId {
+        RequestId::new(self.next_request.fetch_add(1, Ordering::Relaxed))
     }
 
     /// Asks for the catalog: the base nodes and the published nodes. The answer is an
-    /// [`Event::Catalog`] with the returned request number.
+    /// [`Event::Catalog`] with the returned request ID.
     ///
     /// # Errors
     ///
     /// Returns an error if the call fails.
-    pub async fn list(&self) -> Result<u64, Error> {
+    pub async fn list(&self) -> Result<RequestId, Error> {
         let request = self.request();
         self.rpc
             .list(pb::ListRequest {
-                session: self.session,
-                request,
+                session: self.session.get(),
+                request: request.get(),
                 ..Default::default()
             })
             .await?;
@@ -134,17 +193,17 @@ impl Client {
     }
 
     /// Defines a node from `plan`. With a `name`, the view server publishes the node. The
-    /// answer is an [`Event::Defined`] or an [`Event::Error`] with the returned request number.
+    /// answer is an [`Event::Defined`] or an [`Event::Error`] with the returned request ID.
     ///
     /// # Errors
     ///
     /// Returns an error if the call fails.
-    pub async fn define(&self, plan: Plan, name: Option<String>) -> Result<u64, Error> {
+    pub async fn define(&self, plan: Plan, name: Option<String>) -> Result<RequestId, Error> {
         let request = self.request();
         self.rpc
             .define(pb::DefineRequest {
-                session: self.session,
-                request,
+                session: self.session.get(),
+                request: request.get(),
                 plan: Some(pb::Plan::from(plan)).into(),
                 name,
                 ..Default::default()
@@ -158,35 +217,35 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error if the call fails.
-    pub async fn release(&self, node: u64) -> Result<(), Error> {
+    pub async fn release(&self, node: NodeId) -> Result<(), Error> {
         self.rpc
             .release(pb::ReleaseRequest {
-                session: self.session,
-                node,
+                session: self.session.get(),
+                node: node.get(),
                 ..Default::default()
             })
             .await?;
         Ok(())
     }
 
-    /// Opens the viewport `viewport` on `node`. You pick the ID of each viewport, and it must
-    /// be unique in the session. `params` sets parameters by name, and the others take their
-    /// defaults.
+    /// Opens the viewport `viewport` on `node`, a node that this session defined. You pick the
+    /// ID of each viewport, and it must be unique in the session. `params` sets parameters by
+    /// name, and the others take their defaults.
     ///
     /// # Errors
     ///
     /// Returns an error if the call fails.
     pub async fn open(
         &self,
-        viewport: u32,
-        node: u64,
+        viewport: ViewportId,
+        node: NodeId,
         params: Vec<(String, Literal)>,
     ) -> Result<(), Error> {
         self.rpc
             .open(pb::OpenRequest {
-                session: self.session,
-                viewport,
-                node,
+                session: self.session.get(),
+                viewport: viewport.get(),
+                node: node.get(),
                 params: named(params),
                 ..Default::default()
             })
@@ -200,11 +259,15 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error if the call fails.
-    pub async fn set(&self, viewport: u32, params: Vec<(String, Literal)>) -> Result<(), Error> {
+    pub async fn set(
+        &self,
+        viewport: ViewportId,
+        params: Vec<(String, Literal)>,
+    ) -> Result<(), Error> {
         self.rpc
             .set(pb::SetRequest {
-                session: self.session,
-                viewport,
+                session: self.session.get(),
+                viewport: viewport.get(),
                 params: named(params),
                 ..Default::default()
             })
@@ -217,11 +280,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error if the call fails.
-    pub async fn close(&self, viewport: u32) -> Result<(), Error> {
+    pub async fn close(&self, viewport: ViewportId) -> Result<(), Error> {
         self.rpc
             .close(pb::CloseRequest {
-                session: self.session,
-                viewport,
+                session: self.session.get(),
+                viewport: viewport.get(),
                 ..Default::default()
             })
             .await?;
@@ -259,8 +322,8 @@ impl Events {
     ///
     /// # Errors
     ///
-    /// Returns an error if the server ends the session with an error, or if it sends a message
-    /// that does not convert.
+    /// Returns an error if the server ends the session with an error, if it sends a message
+    /// that does not convert, or if it does not follow the protocol.
     pub async fn next(&mut self) -> Result<Option<Event>, Error> {
         let Some(message) = self.stream.message().await? else {
             return Ok(None);
@@ -285,17 +348,17 @@ pub enum Event {
     },
     /// The answer to [`Client::list`].
     Catalog {
-        /// The number of the request.
-        request: u64,
+        /// The ID of the request.
+        request: RequestId,
         /// The nodes, in the order of their names.
         nodes: Vec<CatalogNode>,
     },
     /// The answer to [`Client::define`].
     Defined {
-        /// The number of the request.
-        request: u64,
-        /// The node.
-        node: u64,
+        /// The ID of the request.
+        request: RequestId,
+        /// The ID of the new node, for [`Client::open`] and [`Client::release`].
+        node: NodeId,
         /// The published name of the node, if it has one.
         name: Option<String>,
         /// The output of the node.
@@ -303,18 +366,18 @@ pub enum Event {
     },
     /// A request failed.
     Error {
-        /// The number of the request, if it has one.
-        request: Option<u64>,
+        /// The ID of the request, if it has one.
+        request: Option<RequestId>,
         /// The viewport of the request, if any.
-        viewport: Option<u32>,
+        viewport: Option<ViewportId>,
         /// What went wrong.
         message: String,
     },
     /// A node failed. Its viewports are closed, and the session does not hold it any more.
     Failed {
-        /// The node.
-        node: u64,
-        /// Why.
+        /// The ID of the node.
+        node: NodeId,
+        /// Why the node failed.
         reason: String,
     },
     /// A part of the change of one viewport.
@@ -329,7 +392,7 @@ pub enum Event {
 /// A node of the catalog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogNode {
-    /// The name.
+    /// The name of the node in the catalog.
     pub name: String,
     /// The output of the node.
     pub schema: NodeSchema,
@@ -354,7 +417,7 @@ pub struct NodeSchema {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     /// The viewport.
-    pub viewport: u32,
+    pub viewport: ViewportId,
     /// The parameter values of the viewport, in the order of the parameters. They come with
     /// the first snapshot of a node with parameters, and after the values change.
     pub params: Option<Vec<Literal>>,
@@ -367,7 +430,7 @@ pub struct Change {
 }
 
 impl Change {
-    /// Decodes the keys of the rows to remove. No keys give no batch.
+    /// Decodes the keys of the rows to remove. Returns `None` if the change removes no keys.
     ///
     /// # Errors
     ///
@@ -376,7 +439,7 @@ impl Change {
         decode(&self.removed)
     }
 
-    /// Decodes the rows to add or replace. No rows give no batch.
+    /// Decodes the rows to add or replace. Returns `None` if the change has no rows.
     ///
     /// # Errors
     ///
@@ -402,7 +465,7 @@ impl TryFrom<Kind> for Event {
             Kind::Opened(_) => return Err(Error::Protocol("a session opened twice")),
             Kind::Status(s) => Self::Status { live: s.live },
             Kind::Catalog(c) => Self::Catalog {
-                request: c.request,
+                request: RequestId::new(c.request),
                 nodes: c
                     .nodes
                     .into_iter()
@@ -415,22 +478,22 @@ impl TryFrom<Kind> for Event {
                     .collect::<Result<_, Error>>()?,
             },
             Kind::Defined(d) => Self::Defined {
-                request: d.request,
-                node: d.node,
+                request: RequestId::new(d.request),
+                node: NodeId::new(d.node),
                 name: d.name,
                 schema: schema(d.schema.into_option())?,
             },
             Kind::Error(e) => Self::Error {
-                request: e.request,
-                viewport: e.viewport,
+                request: e.request.map(RequestId::new),
+                viewport: e.viewport.map(ViewportId::new),
                 message: e.message,
             },
             Kind::Failed(f) => Self::Failed {
-                node: f.node,
+                node: NodeId::new(f.node),
                 reason: f.reason,
             },
             Kind::Change(c) => Self::Change(Change {
-                viewport: c.viewport,
+                viewport: ViewportId::new(c.viewport),
                 params: c
                     .params
                     .into_option()

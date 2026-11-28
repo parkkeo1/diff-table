@@ -314,9 +314,7 @@ impl Hub {
                 let d = self
                     .dictionaries
                     .get_or_insert_with(dictionary, || Dictionary::new(dictionary));
-                for (id, text) in entries {
-                    d.learn(id, text);
-                }
+                d.learn_all(entries);
             }
             RowMessage::Rows { export, batch } => {
                 if let Some(s) = self.subscription(export) {
@@ -325,9 +323,14 @@ impl Hub {
             }
             RowMessage::Progress { export, upto } => {
                 if let Some(s) = self.subscription(export) {
+                    let before = s.least();
                     let slot = &mut s.upto[group];
                     *slot = Some(slot.map_or(upto, |t| t.max(upto)));
-                    self.flush();
+                    // The time of the hub moves only when the least time of a subscription
+                    // moves, so progress from a group that is ahead needs no flush.
+                    if s.least() != before {
+                        self.flush();
+                    }
                 }
             }
         }
@@ -341,6 +344,10 @@ impl Hub {
     fn opened(&mut self, session: SessionId, groups: usize) {
         self.compute = Some(Compute { session, groups });
         self.time = 0;
+        // The coordinator adds the session to each ID, so the IDs start again in each
+        // session, and they stay far below the limit of 2^32.
+        self.next_export = 0;
+        self.next_binding = 0;
         self.status();
         let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
         for id in ids {
@@ -388,6 +395,8 @@ impl Hub {
                 }
                 self.refresh(id);
                 self.flush();
+                // Every client that asked for it can be gone by now.
+                self.drop_if_unused(id);
             }
             Some(Pending::Publish {
                 node,
@@ -674,7 +683,13 @@ impl Hub {
     }
 
     fn drop_if_unused(&mut self, id: NodeId) {
-        if !self.nodes.get(&id).is_some_and(Node::is_unused) {
+        let Some(n) = self.nodes.get(&id).filter(|n| n.is_unused()) else {
+            return;
+        };
+        // While the compute session is open, a node with no compute node has a define in
+        // flight. It stays until the answer comes, so that the hub releases what the
+        // coordinator holds for it, and a later define of the same plan finds it.
+        if n.compute.is_none() && self.compute.is_some() {
             return;
         }
         let n = self.nodes.remove(&id).expect("the node is known");

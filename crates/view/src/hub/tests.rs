@@ -703,3 +703,49 @@ fn a_client_that_leaves_releases_its_nodes() {
         ]
     );
 }
+
+#[test]
+fn a_node_that_its_client_drops_during_its_define_is_released_once() {
+    let mut hub = hub();
+    hub.connect(2);
+    let define = |hub: &mut Hub, client| {
+        hub.client(
+            client,
+            ClientRequest::Define {
+                request: 50,
+                plan: view(),
+                name: None,
+            },
+        );
+        control(&hub.take_outputs())
+    };
+    let first = define(&mut hub, CLIENT);
+    let [ControlRequest::Define { request: r1, .. }] = first[..] else {
+        panic!("one define request, not {first:?}");
+    };
+    // The client leaves before the answer, and another client defines the same plan.
+    hub.disconnect(CLIENT);
+    assert!(control(&hub.take_outputs()).is_empty());
+    assert!(
+        define(&mut hub, 2).is_empty(),
+        "the second define waits for the first answer"
+    );
+    hub.control(ControlEvent::Defined {
+        request: r1,
+        node: ComputeNode::new(7),
+        schema: schema(Vec::new()),
+    });
+    let out = hub.take_outputs();
+    assert!(
+        control(&out).is_empty(),
+        "the node has a user, so the hub keeps it: {out:?}"
+    );
+    assert!(matches!(events(&out, 2)[..], [ClientEvent::Defined { .. }]));
+    hub.disconnect(2);
+    assert_eq!(
+        control(&hub.take_outputs()),
+        [ControlRequest::Release {
+            node: ComputeNode::new(7)
+        }]
+    );
+}

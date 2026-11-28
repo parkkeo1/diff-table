@@ -628,12 +628,16 @@ fn ipc(batch: &RecordBatch) -> Result<Vec<u8>, EncodeError> {
     Ok(writer.into_inner()?)
 }
 
+/// The most items that the first try of [`split`] encodes.
+const PROBE: usize = 4096;
+
 /// Splits `len` items into parts of at most `limit` bytes. `encode` encodes a range of the
 /// items.
 ///
-/// Most changes fit in one part, so the first try encodes all the items. If they do not fit,
-/// the size of that try gives the number of items for each part. Each part aims at 3/4 of the
-/// limit, and a part that is still too large splits in half.
+/// Most changes are small, so the first try encodes them all at once. A larger change first
+/// encodes [`PROBE`] items, and their size gives the number of items for each part. So a large
+/// snapshot never encodes in one piece. Each part aims at 3/4 of the limit, and a part that is
+/// still too large splits in half.
 fn split(
     len: usize,
     limit: usize,
@@ -642,14 +646,15 @@ fn split(
     if len == 0 {
         return Ok(Vec::new());
     }
-    let all = encode(0..len)?;
-    if all.len() <= limit {
-        return Ok(vec![all]);
+    let probe_len = len.min(PROBE);
+    let probe = encode(0..probe_len)?;
+    if probe_len == len && probe.len() <= limit {
+        return Ok(vec![probe]);
     }
     let target = limit / 4 * 3;
     // A product that saturates gives parts that are too large, and they split in half.
-    let per_part = (len.saturating_mul(target) / all.len()).max(1);
-    drop(all);
+    let per_part = (probe_len.saturating_mul(target) / probe.len().max(1)).max(1);
+    drop(probe);
     let mut parts = Vec::new();
     // The ranges still to encode, last range first.
     let mut todo: Vec<Range<usize>> = (0..len)

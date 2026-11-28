@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use diff_table::{LocalCluster, LocalConfig};
-use diff_table_client::{Event, connect};
+use diff_table_client::{Event, ViewportId, connect};
 use diff_table_demo::market::{self, MarketConfig};
 use diff_table_demo::{serve, views};
 
@@ -35,9 +35,12 @@ async fn every_view_of_the_dashboard_gets_rows() {
     let mut requests = BTreeMap::new();
     for (i, (_, plan)) in views.iter().enumerate() {
         let request = client.define(plan.clone(), None).await.expect("the call");
-        requests.insert(request, u32::try_from(i).expect("a few views"));
+        requests.insert(
+            request,
+            ViewportId::new(u32::try_from(i).expect("a few views")),
+        );
     }
-    let mut rows: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut rows: BTreeMap<ViewportId, usize> = BTreeMap::new();
     let check = async {
         while rows.len() < views.len() || rows.values().any(|n| *n == 0) {
             match events

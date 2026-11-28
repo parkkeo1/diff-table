@@ -8,7 +8,7 @@ use anyhow::Context;
 use arrow_array::RecordBatch;
 use arrow_array::cast::AsArray;
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
-use diff_table_client::{Change, Event, Events, connect};
+use diff_table_client::{Change, Event, Events, ViewportId, connect};
 use ratatui::crossterm::event::{self, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
@@ -47,7 +47,8 @@ impl State {
     fn apply(&mut self) -> anyhow::Result<()> {
         let options = FormatOptions::default().with_null("");
         for change in self.pending.drain(..) {
-            let Some(panel) = self.panels.get_mut(change.viewport as usize) else {
+            let i = usize::try_from(change.viewport.get()).unwrap_or(usize::MAX);
+            let Some(panel) = self.panels.get_mut(i) else {
                 continue;
             };
             if change.snapshot {
@@ -128,7 +129,7 @@ async fn open(url: &str) -> anyhow::Result<(diff_table_client::Client, Events, S
                 let panel = &mut state.panels[i];
                 panel.columns = schema.fields.iter().map(|f| f.name.clone()).collect();
                 panel.ordered = schema.ordered;
-                let viewport = u32::try_from(i).expect("four viewports");
+                let viewport = ViewportId::new(u32::try_from(i).expect("four viewports"));
                 client.open(viewport, node, Vec::new()).await?;
             }
             Event::Error {

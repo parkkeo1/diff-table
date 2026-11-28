@@ -55,7 +55,7 @@ id!(
 );
 
 /// A key or a row in the row format.
-pub type Bytes = Arc<[u8]>;
+pub(crate) type RowBytes = Arc<[u8]>;
 
 /// Rows of a node in key order, as keys and rows in the row format. A clone shares the rows.
 ///
@@ -68,13 +68,13 @@ pub type Bytes = Arc<[u8]>;
 pub struct Rows(Option<Arc<RowsInner>>);
 
 struct RowsInner {
-    rows: Vec<(Bytes, Bytes)>,
+    rows: Vec<(RowBytes, RowBytes)>,
     encoder: Arc<Encoder>,
     parts: OnceLock<Result<Vec<bytes::Bytes>, EncodeError>>,
 }
 
 impl Rows {
-    pub(crate) fn new(rows: Vec<(Bytes, Bytes)>, encoder: &Arc<Encoder>) -> Self {
+    pub(crate) fn new(rows: Vec<(RowBytes, RowBytes)>, encoder: &Arc<Encoder>) -> Self {
         if rows.is_empty() {
             return Self(None);
         }
@@ -85,7 +85,7 @@ impl Rows {
         })))
     }
 
-    fn pairs(&self) -> &[(Bytes, Bytes)] {
+    fn pairs(&self) -> &[(RowBytes, RowBytes)] {
         self.0.as_ref().map_or(&[], |r| &r.rows)
     }
 
@@ -153,12 +153,12 @@ impl fmt::Debug for Rows {
 pub struct Keys(Option<Arc<KeysInner>>);
 
 struct KeysInner {
-    keys: Vec<Bytes>,
+    keys: Vec<RowBytes>,
     parts: OnceLock<Result<Vec<bytes::Bytes>, EncodeError>>,
 }
 
 impl Keys {
-    pub(crate) fn new(keys: Vec<Bytes>) -> Self {
+    pub(crate) fn new(keys: Vec<RowBytes>) -> Self {
         if keys.is_empty() {
             return Self(None);
         }
@@ -168,7 +168,7 @@ impl Keys {
         })))
     }
 
-    fn keys(&self) -> &[Bytes] {
+    fn keys(&self) -> &[RowBytes] {
         self.0.as_ref().map_or(&[], |k| &k.keys)
     }
 

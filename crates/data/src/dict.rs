@@ -183,6 +183,15 @@ impl Dictionary {
         self.write().insert(id, text);
     }
 
+    /// Learns the text of each ID in `entries`, as [`Dictionary::learn`] does, with one lock
+    /// for all of them.
+    pub fn learn_all(&self, entries: impl IntoIterator<Item = (u32, Arc<[u8]>)>) {
+        let mut texts = self.write();
+        for (id, text) in entries {
+            texts.insert(id, text);
+        }
+    }
+
     /// Returns the number of IDs. Every ID that the dictionary knows is below it. A dictionary
     /// that gives its own IDs knows every ID below it.
     #[must_use]

@@ -53,8 +53,8 @@ mod hub;
 mod store;
 
 pub use client::{
-    Bytes, CatalogNode, Change, ClientEvent, ClientId, ClientRequest, Keys, NodeId, Rows,
-    ViewportId, ViewportUpdate,
+    CatalogNode, Change, ClientEvent, ClientId, ClientRequest, Keys, NodeId, Rows, ViewportId,
+    ViewportUpdate,
 };
 pub use hub::{Hub, Output};
 
