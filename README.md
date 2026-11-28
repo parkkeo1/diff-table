@@ -11,7 +11,9 @@ Built on top of [timely] and [differential dataflow], it lets clients add views 
 
 ## Status
 
-diff-table is in active development, so expect breaking changes between minor versions before 1.0. I'm still learning Rust, so it's built with a lot of AI help to start. I expect to rewrite parts and make improvements by hand more and more as I go.
+diff-table is in active development, so expect breaking changes between minor versions before 1.0.
+
+This is mostly a learning/research-style project as I get more familiar with Rust and streaming engines, so it's been built with a lot of AI help so far. I expect to write features and make improvements by hand more and more as I progress!
 
 ## Getting Started
 
