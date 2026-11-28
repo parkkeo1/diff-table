@@ -11,7 +11,9 @@ diff-table lets you define views over fast-changing data, with filters, joins, a
 
 Each view is updated by just what changed, and all the clients watching it share that work. That makes diff-table a good fit for dashboards and UIs where many people watch the same live data.
 
-diff-table is still under development, so expect breaking changes between minor versions before 1.0.
+## Status
+
+diff-table is in active development, so expect breaking changes between minor versions before 1.0. I also build it with a lot of help from AI coding tools, and I'm still learning Rust. So please read the code with that in mind, and open an issue if you see something that isn't idiomatic or doesn't look right.
 
 ## Getting Started
 
