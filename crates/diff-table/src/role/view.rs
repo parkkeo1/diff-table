@@ -9,13 +9,17 @@ use std::time::{Duration, Instant};
 use diff_table_link::channel::{ControlClient, RowClient};
 use diff_table_link::{ControlEvent, ControlRequest, GroupAddress, GroupId, RowHello, RowMessage};
 use diff_table_view::{ClientEvent, ClientId, ClientRequest, Hub, Output};
-use flume::{Receiver, Selector, Sender};
+use flume::{Receiver, Selector, Sender, TrySendError};
 use rustc_hash::FxHashMap;
 
 use super::Connect;
 
 /// The time before the view server tries again to open a compute session that failed to open.
 const RETRY: Duration = Duration::from_millis(100);
+
+/// The number of events that wait for one client. A client that falls this far behind loses
+/// its session, so a client that stops reading cannot fill the memory of the view server.
+pub const CLIENT_QUEUE: usize = 1024;
 
 /// Connects client sessions to a view server thread, and stops it.
 #[derive(Debug, Clone)]
@@ -52,7 +56,7 @@ impl Clients {
     #[must_use]
     pub fn connect(&self) -> LocalClient {
         let id = self.next_client.fetch_add(1, Ordering::Relaxed);
-        let (events, rx) = flume::unbounded();
+        let (events, rx) = flume::bounded(CLIENT_QUEUE);
         let _ = self.inbox.send(Event::Connect(id, events));
         LocalClient {
             sender: ClientSender {
@@ -111,7 +115,8 @@ impl LocalClient {
     }
 
     /// Returns the events of the session, in order. The channel closes when the view server
-    /// stops.
+    /// stops, or when [`CLIENT_QUEUE`] events wait because the client does not read them. Then
+    /// the session is closed.
     #[must_use]
     pub fn events(&self) -> &Receiver<ClientEvent> {
         &self.events
@@ -319,20 +324,39 @@ impl<C: Connect> Runtime<C> {
         }
     }
 
-    /// Sends the outputs of the hub.
+    /// Sends the outputs of the hub. A client whose queue is full loses its session.
     fn send(&mut self) {
-        for output in self.hub.take_outputs() {
-            match output {
-                Output::Control(request) => {
-                    if let Some(session) = &self.session {
-                        // A closed link comes back from `select`, so the error needs no action.
-                        let _ = session.control.send(request);
+        loop {
+            let mut behind = Vec::new();
+            for output in self.hub.take_outputs() {
+                match output {
+                    Output::Control(request) => {
+                        if let Some(session) = &self.session {
+                            // A closed link comes back from `select`, so the error needs no
+                            // action.
+                            let _ = session.control.send(request);
+                        }
+                    }
+                    Output::Client(id, event) => {
+                        if let Some(events) = self.clients.get(&id)
+                            && let Err(TrySendError::Full(_)) = events.try_send(event)
+                        {
+                            behind.push(id);
+                        }
                     }
                 }
-                Output::Client(id, event) => {
-                    if let Some(events) = self.clients.get(&id) {
-                        let _ = events.send(event);
-                    }
+            }
+            if behind.is_empty() {
+                return;
+            }
+            for id in behind {
+                // A drop of the sender closes the channel after the events that wait.
+                if self.clients.remove(&id).is_some() {
+                    tracing::warn!(
+                        client = id,
+                        "a client session closes, because the client reads too slowly"
+                    );
+                    self.hub.disconnect(id);
                 }
             }
         }

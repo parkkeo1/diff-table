@@ -21,6 +21,7 @@
 # Design
 
 - [Links between the roles](./design/links.md)
+- [The client protocol](./design/protocol.md)
 
 # Scope
 

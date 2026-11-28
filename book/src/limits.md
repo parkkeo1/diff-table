@@ -23,4 +23,6 @@ This chapter lists what the first version of diff-table does not do, and what we
 ## Security
 
 - **No authentication.** The client API accepts every client. An application can add its own checks as middleware of axum and tower.
+- **Session IDs are not secrets.** A view server numbers its sessions in order, and a unary call names its session by that number. So a client can send requests for the session of another client.
+- **No TLS in the Rust client.** The client connects over plain HTTP. A proxy in front of the view server can add TLS for other clients.
 - **No encryption between processes.** The links between the processes of a cluster use plain TCP.

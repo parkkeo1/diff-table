@@ -96,6 +96,14 @@ impl Harness {
         self.feed.push(&key, Some(w.finish()));
     }
 
+    /// Opens another client session, and waits until it is live.
+    pub fn connect(&self) -> Client {
+        let cluster = self.cluster.as_ref().expect("the cluster runs");
+        let mut client = Client::new(cluster.connect());
+        client.wait_live();
+        client
+    }
+
     /// Stops the cluster, and checks that it stopped without an error.
     pub fn stop(mut self) {
         let cluster = self.cluster.take().expect("the cluster runs");
@@ -139,6 +147,11 @@ impl Client {
             viewports: BTreeMap::new(),
             time: 0,
         }
+    }
+
+    /// Returns true if the view server closed the session.
+    pub fn is_closed(&self) -> bool {
+        self.inner.events().is_disconnected()
     }
 
     /// Returns the next event, after it applies an update to the viewports.

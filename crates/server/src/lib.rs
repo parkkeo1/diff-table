@@ -112,7 +112,7 @@ struct Session {
 }
 
 impl Session {
-    /// Returns the next message, or `None` when the view server stops.
+    /// Returns the next message, or `None` after an error.
     async fn next(&mut self) -> Option<Result<pb::SessionEvent, ConnectError>> {
         loop {
             if let Some(message) = self.pending.pop_front() {
@@ -121,7 +121,14 @@ impl Session {
             if self.failed {
                 return None;
             }
-            let event = self.client.events().recv_async().await.ok()?;
+            let Ok(event) = self.client.events().recv_async().await else {
+                // Only the client ends a session normally. The view server stopped, or the
+                // client read too slowly, so the client should connect again.
+                self.failed = true;
+                return Some(Err(ConnectError::unavailable(
+                    "the view server closed the session",
+                )));
+            };
             let messages = if event::has_rows(&event) {
                 tokio::task::spawn_blocking(|| convert(event))
                     .await
