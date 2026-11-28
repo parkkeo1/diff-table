@@ -47,6 +47,7 @@
 //! assert!(matches!(outputs[2], Output::Control(ControlRequest::Define { .. })));
 //! ```
 
+pub mod arrow;
 mod client;
 mod hub;
 mod store;

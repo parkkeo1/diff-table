@@ -1,11 +1,13 @@
 //! Stores: the current rows of each binding of a subscribed node.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use diff_table_link::{FlatBatch, Time};
 use diff_table_plan::BindingId;
 use rustc_hash::FxHashMap;
 
+use crate::arrow::Encoder;
 use crate::client::{Bytes, Keys, Rows};
 
 /// The keys that an apply removes from one store, and the rows that it adds or replaces.
@@ -28,17 +30,18 @@ pub(crate) struct Store {
 
 impl Store {
     /// Returns all the rows.
-    pub(crate) fn snapshot(&self) -> Rows {
+    pub(crate) fn snapshot(&self, encoder: &Arc<Encoder>) -> Rows {
         Rows::new(
             self.rows
                 .iter()
                 .map(|(k, r)| (Bytes::clone(k), Bytes::clone(r)))
                 .collect(),
+            encoder,
         )
     }
 
     /// Returns the changes that take the rows of `self` to the rows of `to`.
-    pub(crate) fn difference(&self, to: &Self) -> (Keys, Rows) {
+    pub(crate) fn difference(&self, to: &Self, encoder: &Arc<Encoder>) -> (Keys, Rows) {
         let remove = self
             .rows
             .keys()
@@ -51,7 +54,7 @@ impl Store {
             .filter(|(k, r)| self.rows.get(*k) != Some(*r))
             .map(|(k, r)| (Bytes::clone(k), Bytes::clone(r)))
             .collect();
-        (Keys::new(remove), Rows::new(upsert))
+        (Keys::new(remove), Rows::new(upsert, encoder))
     }
 }
 
@@ -71,6 +74,7 @@ pub(crate) fn apply(
     to: Time,
     bound: bool,
     stores: &mut FxHashMap<BindingId, Store>,
+    encoder: &Arc<Encoder>,
 ) {
     let mut picks: Vec<(usize, usize)> = Vec::new();
     for (b, batch) in batches.iter().enumerate() {
@@ -130,7 +134,7 @@ pub(crate) fn apply(
     }
     for (binding, (remove, upsert)) in changes {
         if let Some(store) = stores.get_mut(&binding) {
-            store.diff = Some((Keys::new(remove), Rows::new(upsert)));
+            store.diff = Some((Keys::new(remove), Rows::new(upsert, encoder)));
         }
     }
     batches.retain(|b| (0..b.len()).any(|i| b.time(i) >= to));
@@ -154,6 +158,13 @@ mod tests {
 
     use super::*;
 
+    fn encoder() -> Arc<Encoder> {
+        Arc::new(Encoder::new(
+            diff_table_data::Schema::default(),
+            Arc::default(),
+        ))
+    }
+
     fn batch(changes: &[(&[u8], &[u8], Time, i64)]) -> FlatBatch {
         let mut b = BatchBuilder::new();
         for &(k, r, t, d) in changes {
@@ -164,7 +175,7 @@ mod tests {
 
     fn rows(store: &Store) -> Vec<(Vec<u8>, Vec<u8>)> {
         store
-            .snapshot()
+            .snapshot(&encoder())
             .iter()
             .map(|(k, r)| (k.to_vec(), r.to_vec()))
             .collect()
@@ -183,7 +194,7 @@ mod tests {
             ]),
             batch(&[(b"a", b"v1", 1, 1)]),
         ];
-        apply(&mut batches, 0, 3, false, &mut stores);
+        apply(&mut batches, 0, 3, false, &mut stores, &encoder());
         let store = &stores[&BindingId::new(0)];
         assert_eq!(rows(store), [(b"a".to_vec(), b"v2".to_vec())]);
         let (remove, upsert) = store.diff.clone().expect("a diff");
@@ -195,14 +206,14 @@ mod tests {
         // The hub clears each diff after it sends it.
         stores.get_mut(&BindingId::new(0)).expect("the store").diff = None;
         let mut batches = vec![batch(&[(b"a", b"v2", 3, -1), (b"a", b"v2", 4, 1)])];
-        apply(&mut batches, 3, 5, false, &mut stores);
+        apply(&mut batches, 3, 5, false, &mut stores, &encoder());
         assert_eq!(
             stores[&BindingId::new(0)].diff,
             None,
             "a and its row did not change"
         );
         let mut batches = vec![batch(&[(b"a", b"v2", 5, -1)])];
-        apply(&mut batches, 5, 6, false, &mut stores);
+        apply(&mut batches, 5, 6, false, &mut stores, &encoder());
         let store = &stores[&BindingId::new(0)];
         assert!(rows(store).is_empty());
         assert_eq!(store.diff.as_ref().map(|(r, _)| r.len()), Some(1));
@@ -224,7 +235,7 @@ mod tests {
             (&k6, b"r", 0, 1),
             (b"short", b"r", 0, 1),
         ])];
-        apply(&mut batches, 0, 1, true, &mut stores);
+        apply(&mut batches, 0, 1, true, &mut stores, &encoder());
         assert_eq!(
             rows(&stores[&BindingId::new(5)]),
             [(b"a".to_vec(), b"r".to_vec())]
@@ -243,10 +254,17 @@ mod tests {
             let mut stores = FxHashMap::default();
             stores.insert(BindingId::new(0), std::mem::take(store));
             let changes: Vec<_> = changes.iter().map(|&(k, r)| (k, r, 0, 1)).collect();
-            apply(&mut vec![batch(&changes)], 0, 1, false, &mut stores);
+            apply(
+                &mut vec![batch(&changes)],
+                0,
+                1,
+                false,
+                &mut stores,
+                &encoder(),
+            );
             *store = stores.remove(&BindingId::new(0)).expect("the store");
         }
-        let (remove, upsert) = a.difference(&b);
+        let (remove, upsert) = a.difference(&b, &encoder());
         assert_eq!(remove.iter().collect::<Vec<_>>(), [b"k1"]);
         assert_eq!(
             upsert.iter().collect::<Vec<_>>(),

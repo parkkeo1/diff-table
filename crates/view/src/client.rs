@@ -4,10 +4,12 @@
 //! edge, so the hub does not depend on the wire format.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use diff_table_link::{NodeSchema, Time};
 use diff_table_plan::{Literal, Plan};
+
+use crate::arrow::{EncodeError, Encoder};
 
 /// A client session of a view server. The runtime gives these IDs.
 pub type ClientId = u64;
@@ -58,29 +60,84 @@ pub type Bytes = Arc<[u8]>;
 /// Rows of a node in key order, as keys and rows in the row format. A clone shares the rows.
 ///
 /// For a node with parameters, the keys do not have the binding ID.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Rows(Arc<[(Bytes, Bytes)]>);
+///
+/// The hub does not encode rows. The runtime calls [`Rows::ipc`] where blocking is allowed.
+/// The first call encodes the rows, and the other viewports of the same change share the
+/// result.
+#[derive(Clone, Default)]
+pub struct Rows(Option<Arc<RowsInner>>);
+
+struct RowsInner {
+    rows: Vec<(Bytes, Bytes)>,
+    encoder: Arc<Encoder>,
+    ipc: OnceLock<Result<Vec<u8>, EncodeError>>,
+}
 
 impl Rows {
-    pub(crate) fn new(rows: Vec<(Bytes, Bytes)>) -> Self {
-        Self(rows.into())
+    pub(crate) fn new(rows: Vec<(Bytes, Bytes)>, encoder: &Arc<Encoder>) -> Self {
+        if rows.is_empty() {
+            return Self(None);
+        }
+        Self(Some(Arc::new(RowsInner {
+            rows,
+            encoder: Arc::clone(encoder),
+            ipc: OnceLock::new(),
+        })))
+    }
+
+    fn pairs(&self) -> &[(Bytes, Bytes)] {
+        self.0.as_ref().map_or(&[], |r| &r.rows)
     }
 
     /// Returns the number of rows.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.pairs().len()
     }
 
     /// Returns true if there are no rows.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.pairs().is_empty()
     }
 
     /// Returns the key and the row of each row, in key order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&[u8], &[u8])> {
-        self.0.iter().map(|(k, r)| (&k[..], &r[..]))
+        self.pairs().iter().map(|(k, r)| (&k[..], &r[..]))
+    }
+
+    /// Returns the rows as an Arrow IPC stream with one record batch (see [`crate::arrow`]).
+    /// No rows give no bytes.
+    ///
+    /// The first call encodes the rows, so it can take long for many rows. The other calls
+    /// wait for the first, and then return the same bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a value does not encode.
+    pub fn ipc(&self) -> Result<&[u8], &EncodeError> {
+        let Some(r) = &self.0 else {
+            return Ok(&[]);
+        };
+        r.ipc
+            .get_or_init(|| r.encoder.ipc(r.rows.iter().map(|(k, v)| (&k[..], &v[..]))))
+            .as_deref()
+    }
+}
+
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        self.pairs() == other.pairs()
+    }
+}
+
+impl Eq for Rows {}
+
+impl fmt::Debug for Rows {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Rows")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
     }
 }
 

@@ -187,16 +187,25 @@ fn updates(outputs: &[Output], client: ClientId) -> Vec<(Time, Vec<(u32, Change)
         .collect()
 }
 
+/// An encoder for the rows of the tests. The tests compare rows, not their Arrow form.
+fn encoder() -> Arc<Encoder> {
+    Arc::new(Encoder::new(Schema::default(), Arc::default()))
+}
+
 fn snapshot(rows: &[(&[u8], &[u8])]) -> Change {
     Change::Snapshot(Rows::new(
         rows.iter().map(|&(k, r)| (k.into(), r.into())).collect(),
+        &encoder(),
     ))
 }
 
 fn diff(remove: &[&[u8]], upsert: &[(&[u8], &[u8])]) -> Change {
     Change::Diff {
         remove: Keys::new(remove.iter().map(|&k| k.into()).collect()),
-        upsert: Rows::new(upsert.iter().map(|&(k, r)| (k.into(), r.into())).collect()),
+        upsert: Rows::new(
+            upsert.iter().map(|&(k, r)| (k.into(), r.into())).collect(),
+            &encoder(),
+        ),
     }
 }
 

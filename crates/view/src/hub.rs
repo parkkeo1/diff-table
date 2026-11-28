@@ -1,6 +1,7 @@
 //! The hub: the state of a view server, with no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use diff_table_data::{Dictionaries, Dictionary};
 use diff_table_link::{
@@ -10,6 +11,7 @@ use diff_table_link::{
 use diff_table_plan::{BindingId, BindingValues, Literal, ParamDef, ParamError, Plan, PlanKey};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::arrow::Encoder;
 use crate::client::{
     CatalogNode, Change, ClientEvent, ClientId, ClientRequest, Keys, NodeId, Rows, ViewportId,
     ViewportUpdate,
@@ -36,7 +38,8 @@ pub struct Hub {
     compute: Option<Compute>,
     /// The time of every store.
     time: Time,
-    dictionaries: Dictionaries,
+    /// The strings that the row links sent. Encoders read them on other threads.
+    dictionaries: Arc<Dictionaries>,
     clients: FxHashSet<ClientId>,
     nodes: BTreeMap<NodeId, Node>,
     /// The node of each plan key. Two keys can have the same node, when a plan reads a node
@@ -81,6 +84,8 @@ struct Node {
     /// with no parameters has the one binding 0, with no values.
     bindings: BTreeMap<BindingValues, BindingId>,
     stores: FxHashMap<BindingId, Store>,
+    /// The encoder of the rows of the node, when it has a schema.
+    encoder: Option<Arc<Encoder>>,
 }
 
 impl Node {
@@ -96,6 +101,7 @@ impl Node {
             subscription: None,
             bindings: BTreeMap::new(),
             stores: FxHashMap::default(),
+            encoder: None,
         }
     }
 
@@ -372,6 +378,10 @@ impl Hub {
                 if n.schema.as_ref().is_some_and(|old| *old != schema) {
                     return self.fail(id, SCHEMA_CHANGED, true);
                 }
+                n.encoder = Some(Arc::new(Encoder::new(
+                    schema.columns.clone(),
+                    Arc::clone(&self.dictionaries),
+                )));
                 n.schema = Some(schema);
                 for (client, request) in std::mem::take(&mut n.waiting) {
                     self.answer(client, request, id);
@@ -791,11 +801,20 @@ impl Hub {
         self.time = time;
         for n in self.nodes.values_mut() {
             let bound = n.bound();
-            let Some(s) = n.subscription.as_mut().filter(|s| s.ready) else {
+            let (Some(s), Some(encoder)) =
+                (n.subscription.as_mut().filter(|s| s.ready), &n.encoder)
+            else {
                 continue;
             };
             if s.applied < time {
-                apply(&mut s.batches, s.applied, time, bound, &mut n.stores);
+                apply(
+                    &mut s.batches,
+                    s.applied,
+                    time,
+                    bound,
+                    &mut n.stores,
+                    encoder,
+                );
                 s.applied = time;
             }
             for store in n.stores.values_mut() {
@@ -814,6 +833,9 @@ impl Hub {
         let mut moved = BTreeSet::new();
         for (&(client, viewport), v) in &mut self.viewports {
             let n = &self.nodes[&v.node];
+            let Some(encoder) = &n.encoder else {
+                continue;
+            };
             let bound = n.bound();
             let params = |values: &BindingValues| bound.then(|| values.decode().ok()).flatten();
             let target = n.ready(&v.target);
@@ -821,7 +843,7 @@ impl Hub {
                 (None, Some(store)) => {
                     let rows = snapshots
                         .entry((v.node, &v.target))
-                        .or_insert_with(|| store.snapshot());
+                        .or_insert_with(|| store.snapshot(encoder));
                     Some((params(&v.target), Change::Snapshot(rows.clone())))
                 }
                 (Some(shown), Some(store)) if *shown == v.target => store
@@ -830,8 +852,8 @@ impl Hub {
                     .map(|(remove, upsert)| (None, Change::Diff { remove, upsert })),
                 (Some(shown), Some(store)) => {
                     let (remove, upsert) = n.ready(shown).map_or_else(
-                        || (Keys::default(), store.snapshot()),
-                        |old| old.difference(store),
+                        || (Keys::default(), store.snapshot(encoder)),
+                        |old| old.difference(store, encoder),
                     );
                     Some((params(&v.target), Change::Diff { remove, upsert }))
                 }

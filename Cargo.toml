@@ -22,6 +22,10 @@ diff-table-plan = { path = "crates/plan" }
 diff-table-view = { path = "crates/view" }
 
 # Third-party crates: every version is set here once.
+arrow-array = "60.2"
+arrow-buffer = "60.2"
+arrow-ipc = "60.2"
+arrow-schema = "60.2"
 bytes = "1.12"
 # The same version as the refs/differential-dataflow submodule.
 differential-dataflow = { version = "=0.26.1", default-features = false }

@@ -45,7 +45,7 @@ pub use dict::{Dictionaries, Dictionary, DictionaryAuthority, DictionaryError, D
 pub use dtype::{DataType, Field, TimeUnit};
 pub use row::{
     BLOCK, Layout, RowWriter, Value, bitmap_len, read_bytes, read_dict, read_float, read_int,
-    values_start,
+    read_list, read_map, values_start,
 };
 pub use schema::{Column, Encoding, Schema, SchemaError};
 

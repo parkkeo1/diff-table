@@ -11,10 +11,15 @@ publish = false
 description = "The view server of diff-table, as a state machine with no I/O: client sessions, viewports, bindings, and the stores of rows."
 
 [dependencies]
+arrow-array = { workspace = true }
+arrow-buffer = { workspace = true }
+arrow-ipc = { workspace = true }
+arrow-schema = { workspace = true }
 diff-table-data = { workspace = true }
 diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }
 rustc-hash = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [lints]

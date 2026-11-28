@@ -501,6 +501,69 @@ pub fn read_bytes(row: &[u8], at: usize) -> &[u8] {
     &row[start..start + usize::try_from(len).expect("a length fits in usize")]
 }
 
+/// Calls `f` with the position of each element of the `List` value that starts at `at`, or
+/// with `None` for a null element. `item` is the encoding of the elements. Returns the position
+/// after the list.
+///
+/// A reader reads each element in place with [`read_float`] and the other `read_` functions, so
+/// it builds no [`Value`].
+///
+/// # Examples
+///
+/// ```
+/// use diff_table_data::{Encoding, Layout, RowWriter, Value, read_int, read_list};
+///
+/// let mut w = RowWriter::new(1);
+/// w.value(&Value::List(vec![Some(Value::Int(4)), None, Some(Value::Int(6))]));
+/// let row = w.finish();
+/// let layout = Layout::new(vec![Encoding::List(Box::new(Encoding::Int))]);
+/// let (at, _) = layout.span(row, 0).expect("not null");
+/// let mut items = Vec::new();
+/// read_list(row, at, &Encoding::Int, |item| items.push(item.map(|at| read_int(row, at))));
+/// assert_eq!(items, [Some(4), None, Some(6)]);
+/// ```
+pub fn read_list(
+    row: &[u8],
+    at: usize,
+    item: &Encoding,
+    mut f: impl FnMut(Option<usize>),
+) -> usize {
+    let (n, bitmap, mut next) = get_collection(row, at);
+    for i in 0..n {
+        if is_set(&row[bitmap..], i) {
+            f(Some(next));
+            next = skip(row, next, item);
+        } else {
+            f(None);
+        }
+    }
+    next
+}
+
+/// Calls `f` with the position of the key of each entry of the `Map` value that starts at `at`,
+/// and the position of its value, or `None` for a null value. `key` and `value` are the
+/// encodings of the keys and the values. Returns the position after the map.
+pub fn read_map(
+    row: &[u8],
+    at: usize,
+    key: &Encoding,
+    value: &Encoding,
+    mut f: impl FnMut(usize, Option<usize>),
+) -> usize {
+    let (n, bitmap, mut next) = get_collection(row, at);
+    for i in 0..n {
+        let k = next;
+        next = skip(row, next, key);
+        if is_set(&row[bitmap..], i) {
+            f(k, Some(next));
+            next = skip(row, next, value);
+        } else {
+            f(k, None);
+        }
+    }
+    next
+}
+
 fn is_set(bitmap: &[u8], i: usize) -> bool {
     bitmap[i / 8] & (1 << (i % 8)) != 0
 }
