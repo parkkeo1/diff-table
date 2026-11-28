@@ -2,9 +2,9 @@
 
 diff-table is a library for building, orchestrating, and running live, ticking tables as incremental views, built on timely and differential dataflow in Rust.
 
-Read [`STATUS.md`](STATUS.md) for the goals, the approach, and the order of the work. Do the steps of its plan in order. When you finish a step, check it off, and update the file when a decision changes.
+Read [`STATUS.md`](STATUS.md) for the open questions, the measured costs, and the next steps. Publish a new version to crates.io only when the user approves it.
 
-Keep STATUS.md at 40 lines or fewer. It holds where things stand, the open questions, the measured costs, and the next steps. Put goals, decisions, and limits in the book or the code docs, but keep measurements out of the book. Write each entry as one or two sentences. Do not tell the story of a step, and do not record a decision that is clear from the code. When a step is done, check it off, and remove its notes unless a later step needs them. Put the design in the book, not in STATUS.md.
+Keep STATUS.md at 40 lines or fewer. It holds where things stand, the open questions, the measured costs, and the next steps. Put goals, decisions, and limits in the book or the code docs, but keep measurements out of the book. Write each entry as one or two sentences. Describe the current state, not past work, and do not record a decision that is clear from the code. When a next step is done, remove it. Put the design in the book, not in STATUS.md.
 
 ## Docs
 

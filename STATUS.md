@@ -1,6 +1,6 @@
 # Status
 
-diff-table 0.1.1 is on crates.io, and the book is on GitHub Pages. The book and the crate docs describe the design, so this file holds only the open questions, the measured costs, and the next steps. Publish a new version only when the user approves it.
+The book and the crate docs describe the design. This file holds the open questions, the measured costs, and the next steps.
 
 ## Open Questions
 
