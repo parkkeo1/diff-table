@@ -47,4 +47,4 @@ The coordinator starts a generation when every worker group joins. When a worker
 4. The new generation reads its rows again from its sources.
 5. The view servers define their views again, and their clients get new snapshots.
 
-diff-table keeps no durable state, so a new generation starts with empty tables and new dictionaries.
+diff-table keeps no durable state, so a new generation starts with empty tables. The dictionaries keep their IDs, because the coordinator keeps them for as long as it runs. So a worker group can keep the IDs that it learned in an earlier generation.

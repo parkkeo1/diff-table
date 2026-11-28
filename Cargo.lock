@@ -119,6 +119,7 @@ name = "diff-table"
 version = "0.1.0"
 dependencies = [
  "diff-table-compute",
+ "diff-table-coordinator",
  "diff-table-data",
  "diff-table-link",
  "diff-table-plan",
@@ -145,6 +146,19 @@ dependencies = [
  "rustc-hash",
  "thiserror",
  "timely",
+ "tracing",
+]
+
+[[package]]
+name = "diff-table-coordinator"
+version = "0.1.0"
+dependencies = [
+ "diff-table-data",
+ "diff-table-link",
+ "diff-table-plan",
+ "metrics",
+ "rustc-hash",
+ "thiserror",
  "tracing",
 ]
 

@@ -95,6 +95,12 @@ pub enum ControlEvent {
         /// Why, as text.
         reason: String,
     },
+    /// A request with no number failed, such as a subscribe request for a node that does not
+    /// run.
+    Error {
+        /// Why, as text.
+        reason: String,
+    },
     /// The rows of a binding are in its node from a time on.
     Bound {
         /// The node.

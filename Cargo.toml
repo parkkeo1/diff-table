@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/compute", "crates/data", "crates/diff-table", "crates/link", "crates/plan"]
+members = ["book", "crates/compute", "crates/coordinator", "crates/data", "crates/diff-table", "crates/link", "crates/plan"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -15,6 +15,7 @@ categories = ["database-implementations", "concurrency"]
 # Workspace crates.
 diff-table = { path = "crates/diff-table" }
 diff-table-compute = { path = "crates/compute" }
+diff-table-coordinator = { path = "crates/coordinator" }
 diff-table-data = { path = "crates/data" }
 diff-table-link = { path = "crates/link" }
 diff-table-plan = { path = "crates/plan" }

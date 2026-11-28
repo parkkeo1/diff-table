@@ -13,6 +13,7 @@ readme = "../../README.md"
 
 [dependencies]
 diff-table-compute = { workspace = true }
+diff-table-coordinator = { workspace = true }
 diff-table-data = { workspace = true }
 diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }

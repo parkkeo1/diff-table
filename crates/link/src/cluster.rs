@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use diff_table_data::DictionaryId;
+use diff_table_data::{DictionaryId, Schema};
 use diff_table_plan::{BindingId, BindingValues, Plan};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,10 @@ pub struct Member {
     pub timely_address: String,
     /// The address where view servers open row links to it.
     pub row_address: String,
+    /// The source nodes that the worker group builds, in order, with their names and schemas.
+    /// Source `i` is node `i`. Every worker group must build the same sources, so the
+    /// coordinator refuses a worker group whose sources differ from its own.
+    pub sources: Vec<(String, Schema)>,
 }
 
 /// A message from the coordinator to a worker group.
