@@ -741,9 +741,7 @@ name = "diff-table-api"
 version = "0.1.0"
 dependencies = [
  "buffa",
- "buffa-codegen",
  "connectrpc",
- "connectrpc-build",
  "diff-table-data",
  "diff-table-plan",
  "proptest",
@@ -793,6 +791,14 @@ dependencies = [
  "http",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "diff-table-codegen"
+version = "0.1.0"
+dependencies = [
+ "buffa-codegen",
+ "connectrpc-build",
 ]
 
 [[package]]

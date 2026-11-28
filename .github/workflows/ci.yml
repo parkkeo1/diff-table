@@ -38,7 +38,7 @@ jobs:
           rustup default stable
       - name: Install the MSRV toolchain
         run: rustup toolchain install "$MSRV" --profile minimal
-      # The build of diff-table-api runs `buf build` on its proto files.
+      # The codegen check below runs `buf build` on the proto files.
       - uses: bufbuild/buf-action@v1
         with:
           setup_only: true
@@ -49,5 +49,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Check that the generated code is current
+        run: |
+          cargo run -p diff-table-codegen --locked
+          test -z "$(git status --porcelain crates/api/src/generated)"
       - name: Check the MSRV
         run: cargo "+$MSRV" check --workspace --all-targets --locked
