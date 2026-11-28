@@ -18,6 +18,10 @@
     - [Roles and clusters](./concepts/roles.md)
     - [Sessions and viewports](./concepts/sessions.md)
 
+# Design
+
+- [Links between the roles](./design/links.md)
+
 # Scope
 
 - [Known limits](./limits.md)

@@ -1,0 +1,113 @@
+# Links between the roles
+
+This chapter explains how the roles of a cluster talk to each other. It covers the three links and their messages. It also covers the path of rows from workers to view servers, and the bytes between processes.
+
+## One interface for one process and for many
+
+A **link** connects two roles. Each link is a pair of typed channels: one channel for each direction, with Rust enums as the messages. The code of each role sends and receives these messages, and it does not know where the other end is.
+
+In one process, a link is a pair of flume channels, and no code encodes the messages. A batch of rows moves from a worker to a view server as one value, with no copy.
+
+Between processes, a **transport** connects the channels of each end to a TCP connection. The transport encodes each message into a frame, sends it, and decodes it into the same message at the other end. So the code of the roles is the same in one process and in many. Only the transport changes.
+
+## The three links
+
+A cluster has three kinds of link.
+
+| Link | Ends | What it carries |
+|---|---|---|
+| **Control link** | View server and coordinator | Plans, subscriptions, bindings, and their answers |
+| **Cluster link** | Worker group and coordinator | Generations, commands, reports, and dictionary requests |
+| **Row link** | Worker group and view server | Rows, dictionary strings, and progress |
+
+The coordinator is on two of the links, and it never handles rows. Rows go only on row links.
+
+### The control link
+
+A view server opens one **compute session** on its control link. The coordinator answers with the number of the session, the current generation, and the row address of each worker group.
+
+In the session, the view server sends these requests:
+
+- **Define** a node from a plan, or find the node that has an equal plan key.
+- **Release** a node that the view server does not use any more.
+- **Subscribe** to the rows of a node, or **unsubscribe**.
+- **Bind** a set of parameter values to a node, or remove a binding.
+
+The coordinator answers each define request with the node and its schema. It also tells the view server when a binding has rows, and when a node fails.
+
+### The cluster link
+
+Each worker group opens one cluster link to the coordinator. On it, the worker group joins the cluster, and it learns the addresses of the other worker groups for each generation.
+
+The coordinator sends **commands** to the worker group that holds timely worker 0, and only to that group. Each command has a number, and the numbers have no gaps. A **control dataflow** in every worker copies each command to every worker in the cluster, in the order of the numbers. Timely keeps the order of messages from one worker to another, so every worker applies the same commands in the same order. The control dataflow also carries the **reports** of each worker back to worker 0, which sends them to the coordinator.
+
+The commands build a node, build an export, change the bindings of a node, drop a node or an export, and end a compute session. The reports tell the coordinator when a node or an export is ready and when a node fails. They also give the cost of each node and the end of each tick.
+
+Every worker group also uses its cluster link for **dictionary requests**. A worker that meets a new string asks the coordinator for its ID. A worker that meets an unknown ID asks for its string. Each request has a number, so the answers can come in any order. Each worker keeps the answers in a local cache, so it asks once for each string.
+
+### The row link
+
+A view server opens one row link to each worker group of the generation. All the subscriptions between the two share the link.
+
+The worker group sends three kinds of message on a row link:
+
+- **Strings** give the text of dictionary IDs that the view server has not seen yet.
+- **Rows** give a batch of changes to one node.
+- **Progress** says that the worker group sent all the changes to one node before a time.
+
+The view server sends only one message: the first one, which names its compute session and the generation.
+
+## The path of rows
+
+These steps take the rows of a node to a view server:
+
+1. The view server opens its compute session, and then it opens a row link to each worker group.
+2. The view server sends a subscribe request to the coordinator.
+3. The coordinator sends a command to build an **export** for that session. Every worker builds its part of the export.
+4. Each worker reads its share of the node's arrangement. It sends the current rows, and then the changes of each tick, to its worker group's row link for the session.
+5. Each worker group sends progress for the node when every one of its workers passes a time.
+6. The view server applies the changes before time *t* when every worker group sends progress past *t*.
+
+The first progress message past the start of the export completes the snapshot. After that, each progress message completes one or more ticks.
+
+A row uses dictionary IDs, and the view server needs their text to show the row. So the worker group sends the strings of each new ID before the first row that uses it, on the same link. It records the IDs that it sent on each link, so it sends each string once.
+
+## The outbox
+
+A worker must never wait for a view server, because one slow view server would then slow the whole cluster. So each row link has an **outbox** in the worker group. Workers give their batches to the outbox, and the outbox sends them as fast as the view server reads them.
+
+When the view server reads slowly, changes wait in the outbox, and the outbox merges them:
+
+- It adds together the diffs of the same key and row. A change whose diffs add up to zero goes away.
+- It keeps only the latest progress of each node.
+- It keeps the strings, and it sends them before the rows.
+
+So the outbox holds about one entry for each row of the subscribed nodes, not one entry for each change. If it grows past its limit, the worker group closes the row link. The view server then starts its compute session again, and its clients get new snapshots.
+
+## Failures
+
+A link that breaks ends the role or the session at its other end:
+
+- If a control link breaks, the coordinator ends the compute session, and it removes its bindings and subscriptions.
+- If a row link breaks, the view server ends its compute session and opens a new one.
+- If a cluster link breaks, the coordinator ends the generation, as [Roles and clusters](../concepts/roles.md) describes.
+
+## Bytes between processes
+
+Every process of a cluster runs the same build. So the transport does not need a format that two versions can both read.
+
+**Frames.** A TCP connection carries frames. Each frame starts with its length, as a 4-byte little-endian integer, and then its bytes. The receiver reads a whole frame before it decodes it.
+
+**The handshake.** The first frame in each direction names the protocol, its version, and the build of the process. If the two ends do not match, both ends close the connection with an error that names the two builds.
+
+**Messages.** postcard encodes every message except rows. postcard is compact, it is fast, and it uses serde, so the message types need only `Serialize` and `Deserialize`.
+
+**Rows.** A **flat batch** holds the rows of one message. It has these parts:
+
+1. The number of changes.
+2. The time of each change, as 8-byte integers.
+3. The diff of each change, as 8-byte integers.
+4. Two offsets for each change, as 4-byte integers. They give the start of its key and the start of its row in the data.
+5. The data: all the keys and rows, one after another.
+
+Keys and rows are already bytes in the [row format](../overview/data-model.md), so a worker encodes a batch with copies only. The receiver keeps the frame as one buffer, and it reads each key and row as a slice of that buffer. So it allocates nothing for each row. The fixed widths of the times, diffs, and offsets let a reader find change *i* without a walk over the changes before it.
