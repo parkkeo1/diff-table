@@ -1,0 +1,30 @@
+[package]
+name = "diff-table-compute"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "The worker side of diff-table: sources, upsert, the feed, the compiler of plans to differential dataflow, and the node host."
+
+[dependencies]
+diff-table-data = { workspace = true }
+diff-table-link = { workspace = true }
+diff-table-plan = { workspace = true }
+differential-dataflow = { workspace = true }
+rustc-hash = { workspace = true }
+thiserror = { workspace = true }
+timely = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "upsert"
+harness = false

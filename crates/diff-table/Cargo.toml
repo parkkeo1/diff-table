@@ -12,6 +12,7 @@ description = "Live, ticking tables as incremental views, built on timely and di
 readme = "../../README.md"
 
 [dependencies]
+diff-table-compute = { workspace = true }
 diff-table-data = { workspace = true }
 diff-table-link = { workspace = true }
 diff-table-plan = { workspace = true }

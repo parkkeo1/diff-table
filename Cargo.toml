@@ -1,5 +1,5 @@
 [workspace]
-members = ["book", "crates/data", "crates/diff-table", "crates/link", "crates/plan"]
+members = ["book", "crates/compute", "crates/data", "crates/diff-table", "crates/link", "crates/plan"]
 exclude = ["refs"]
 resolver = "3"
 
@@ -14,18 +14,22 @@ categories = ["database-implementations", "concurrency"]
 [workspace.dependencies]
 # Workspace crates.
 diff-table = { path = "crates/diff-table" }
+diff-table-compute = { path = "crates/compute" }
 diff-table-data = { path = "crates/data" }
 diff-table-link = { path = "crates/link" }
 diff-table-plan = { path = "crates/plan" }
 
 # Third-party crates: every version is set here once.
 bytes = "1.12"
+# The same version as the refs/differential-dataflow submodule.
+differential-dataflow = { version = "=0.26.1", default-features = false }
 flume = { version = "0.12", default-features = false, features = ["async"] }
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 rustc-hash = "2.1"
 serde = { version = "1", features = ["derive", "rc"] }
 thiserror = "2"
+timely = { version = "0.32", default-features = false }
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: a module may allow it with a SAFETY comment (for example, a global allocator).
