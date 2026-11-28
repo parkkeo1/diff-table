@@ -1,33 +1,23 @@
 # Nodes and the Graph
 
-A cluster doesn't just keep one table up to date. It keeps a whole graph of them, where some tables are computed from others. In this chapter, we'll look at the pieces of that graph, how the tables read each other without copying rows, and how people find the tables they want.
+A cluster keeps many tables up to date, and most of them are computed from others, so together they form a graph. We call each table in the graph a _node_. This page explains what a node is underneath, and how nodes share work.
 
 ## Nodes
 
-A _node_ is a table that a cluster keeps up to date. Under the hood, each node is a differential dataflow that runs on every worker in the cluster, and each worker holds its share of the node's rows, divided by key.
+Underneath, each node is a differential dataflow that runs on every worker in the cluster, with each worker holding a share of the node's rows, divided by key. Nodes come in two kinds:
 
-The output of a node is an _arrangement_: its rows held in memory and indexed by key, the way differential dataflow arranges them. When one node reads another, it imports that arrangement rather than copying the rows. Differential dataflow calls this _trace import_. Because of it, many views can read the same node while the cluster does that node's work only once.
+- _Source nodes_ bring data in from outside. See [Sources](../guide/sources.md).
+- _View nodes_ compute their rows from other nodes, following a [plan](../guide/views.md).
 
-There are two kinds of node:
+Built-in dataflows, written in Rust, are a third way to make a node, and to the rest of the graph they look like any other.
 
-- A _source node_ brings data into the graph from outside.
-- A _view node_ computes its rows from other nodes, following a plan.
+## Arrangements
 
-An application can also add a _built-in dataflow_, which is a node it writes in Rust with the operators of timely and differential dataflow. To the rest of the graph, a built-in dataflow looks just like any other node.
-
-## Base Nodes
-
-Together, the source nodes and built-in dataflows are the _base nodes_ of a cluster. Every worker group builds them when a generation starts, before the coordinator has sent a single command. Since there's no command to say what they are, they have to match everywhere: all worker groups list the same base nodes in the same order, and base node *i* is node *i*. If a worker group shows up with a different list, the coordinator refuses it.
-
-A built-in dataflow names the base nodes it reads, and each of them has to come before it in the list. When the dataflow is built, every worker imports those arrangements and calls your code, which returns an arrangement of rows by key. This is how you ship business logic that doesn't change along with your application, and let clients build their views on top of it.
-
-Base nodes never get dropped. The code of a built-in dataflow is part of your application, just like a source kind. So if it panics, it takes the worker group down with it. It doesn't fail on its own the way a view does.
+Each node keeps its output as an _arrangement_, which holds its rows in memory, indexed by key. When one node reads another, it imports that arrangement instead of copying the rows, which differential dataflow calls _trace import_. Because of it, many views can read the same node while the node's work happens only once.
 
 ## The Graph
 
-The nodes and the links between them make up the _graph_, which never has cycles. When other nodes read a node, we call it an _intermediary node_. That's a description of how a node is used, not a separate kind of node.
-
-Here's an example graph. Its base nodes are two source nodes and a built-in dataflow. The view `priced` is an intermediary node, because two other views read it.
+The nodes and the links between them form the _graph_, which never has cycles. In this example, the base nodes are two sources and a built-in dataflow, and two views read the published view `priced`:
 
 ```mermaid
 flowchart LR
@@ -48,34 +38,37 @@ flowchart LR
     P --> S
 ```
 
-## Sources
+## Base Nodes
 
-A source node reads its data through a _source kind_, which knows where the data comes from and how to read it. On each worker, the source kind builds a _source part_ that reads that worker's share of the source's partitions.
+Sources and built-in dataflows together are the _base nodes_. Every worker group builds them when a generation starts, before the coordinator sends any commands. Since no command says what they are, every worker group must list the same base nodes in the same order, with base node *i* as node *i*, and the coordinator refuses a worker group whose list differs.
 
-diff-table comes with one source kind, the _feed_. Your own code pushes rows into a feed, so you can bring in data from any system without writing a source kind. A feed has a limit, and when it's full, a push waits until the workers have read more rows. That slows your upstream source down instead of letting memory grow without bound.
+## Defining a View
 
-Every source kind has to keep the same _source contract_:
+When a session defines a view:
 
-- A record replaces the row for a key, or it deletes the key.
-- All the records for one key reach the same worker, in order.
-- A read takes whatever is ready and returns. It never waits for more data, because a tick can't end until every worker finishes it.
+1. The coordinator checks the plan against the catalog: inputs, columns, and the type of every expression. The checker also works out which columns can be null.
+2. It computes the plan's _plan key_, which leaves out the view's name and the names and defaults of its parameters. If a node with the same key exists, the session gets that node.
+3. Otherwise, it sends a command to build the node, and every worker compiles the plan into differential dataflow operators and builds it.
 
-In the first version, every source kind is an upsert source. As we saw in [Data Patterns](../overview/data-patterns.md), an upsert source keeps the latest row for each key and turns each record into diffs against that row.
+The coordinator keeps a node while a session holds it, another node reads it, or it has a published name. Once none of those are true, it drops the node on every worker.
 
-## The Catalog and Published Names
+## Bindings
 
-How do people find the nodes they can read? They look in the _catalog_, which lists those nodes along with each one's schema. Every base node is there under its own name. For a view node to show up, you give it a _published name_. From then on, a plan can read the node by that name, and the node stays around even when no session is using it.
+Nodes with parameters compute their rows once for each _binding_, a set of values for the parameters. All the bindings of a node run in one dataflow, and each reads the input from the shared arrangement rather than keeping its own copy.
 
-There's a neat consequence here. A plan that does nothing but read a node by its name *is* that node. So if a client wants a base node or a published node, it simply defines a plan like that.
+To keep the bindings apart, the key of every row of a bound node starts with its binding ID. The ID has the compute session in its high 32 bits and the view server's own number for the binding in its low 32 bits, which puts all the rows of one session next to each other in key order. An export can then find them with a single seek.
 
-Sometimes two plans differ only in their names, or in the names and default values of their parameters. In that case, the coordinator runs a single node for both. We call this _plan reuse_.
+## Pages
 
-The coordinator removes a view node once no session holds it, no other node reads it, and it has no published name.
+Pages need a global order, but each worker only holds a share of the rows, so a page is computed in two stages. First, each worker keeps the top rows among the rows it holds, and then one worker merges those into the page. Different views merge on different workers, which spreads the work.
 
-## Failed Views
-
-When a view fails, it fails alone. If a view's code panics on a worker, the view stops producing output, and that worker reports the failure. The coordinator then removes the view, along with every node that reads it, on all workers. Clients that were using a removed node get an error, and their viewports on that node close. Meanwhile, every other view carries on as before.
-
-The coordinator doesn't hold a grudge. If a client defines the same plan again later, the workers build it again from scratch.
-
-To help you find the expensive views, each worker also measures every view in every tick: how long it took, and how many records its arrangements hold. The coordinator adds up the measures from all the workers, so you can see which views cost the most.
+```mermaid
+flowchart LR
+    W0["Worker 0<br/>its top rows"]
+    W1["Worker 1<br/>its top rows"]
+    W2["Worker 2<br/>its top rows"]
+    M["One worker<br/>merges the page"]
+    W0 --> M
+    W1 --> M
+    W2 --> M
+```

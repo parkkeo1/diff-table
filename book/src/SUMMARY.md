@@ -2,29 +2,37 @@
 
 [Introduction](./introduction.md)
 
-# Overview
+# Getting Started
 
-- [Features](./overview/features.md)
-- [The Data Model](./overview/data-model.md)
-- [Data Patterns](./overview/data-patterns.md)
-- [Scale and Data Assumptions](./overview/scale.md)
+- [Quick Start](./start/quick-start.md)
+- [The Demo](./start/demo.md)
 
-# Terms and Concepts
+# Guide
 
-- [Terms and Concepts](./concepts/index.md)
-    - [Changes and Time](./concepts/changes-and-time.md)
-    - [Nodes and the Graph](./concepts/nodes.md)
-    - [Plans, Parameters, and Pages](./concepts/plans.md)
-    - [Roles and Clusters](./concepts/roles.md)
-    - [Sessions and Viewports](./concepts/sessions.md)
+- [Views](./guide/views.md)
+- [Sources](./guide/sources.md)
+- [Clients](./guide/clients.md)
+- [Clusters](./guide/clusters.md)
+- [Faults](./guide/faults.md)
+- [Observability](./guide/observability.md)
 
-# Design
+# How It Works
 
-- [Links Between the Roles](./design/links.md)
-- [The Client Protocol](./design/protocol.md)
-- [The Demo](./demo.md)
+- [Changes and Time](./concepts/changes-and-time.md)
+- [The Data Model](./concepts/data-model.md)
+- [Nodes and the Graph](./concepts/nodes.md)
+- [Roles and Clusters](./concepts/roles.md)
+- [Sessions and Viewports](./concepts/sessions.md)
 
-# Scope
+# Reference
 
-- [Known Limits](./limits.md)
-- [Non-Goals](./non-goals.md)
+- [The Client Protocol](./reference/protocol.md)
+- [Links](./reference/links.md)
+- [Types and Rows](./reference/types.md)
+- [Scale](./reference/scale.md)
+- [Limits](./reference/limits.md)
+
+---
+
+[FAQ](./faq.md)
+[Glossary](./glossary.md)

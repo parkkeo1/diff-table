@@ -2,7 +2,7 @@
 
 diff-table is a Rust library for live, ticking tables. You define views over your data, and diff-table keeps each view up to date as the data changes. A client that watches a view gets all of its rows once, and from then on it gets only the rows that change.
 
-It's meant for dashboards and user interfaces over data that changes quickly, where many people watch the same views at once. Recomputing each view from scratch on every change would waste work, and it would get slower as the data grows. Instead, diff-table updates each view by exactly what changed, and every client that watches the same view shares that work. Monitoring a trading desk is a good example. Orders, trades, and prices for an options market can change thousands of times a second, and the people watching want their positions, fills, and risk to keep up. The [demo](./demo.md) is a small version of this.
+It's meant for dashboards and user interfaces over data that changes quickly, where many people watch the same views at once. Recomputing each view from scratch on every change would waste work, and it would get slower as the data grows. Instead, diff-table updates each view by exactly what changed, and every client that watches the same view shares that work. Monitoring a trading desk is a good example. Orders, trades, and prices for an options market can change thousands of times a second, and the people watching want their positions, fills, and risk to keep up. The [demo](./start/demo.md) is a small version of this.
 
 diff-table is built on [timely dataflow] and [differential dataflow], which do the hard incremental work: when an input changes, differential dataflow computes only the change to each output rather than the whole output again. diff-table adds the pieces an application needs around that core:
 
@@ -13,25 +13,38 @@ diff-table is built on [timely dataflow] and [differential dataflow], which do t
 
 ## Who This Book Is For
 
-This book is for developers who build applications with diff-table. We assume you know Rust. You don't need to know timely or differential dataflow, though. We'll use their terms where they fit, and we'll link to their documentation when you want to go deeper.
+This book is for developers who build applications with diff-table. We assume you know Rust. You don't need to know timely or differential dataflow. Where we use their terms, such as *worker*, *arrangement*, and *frontier*, they mean the same thing they mean there.
 
 ## Inspiration
 
-Much of diff-table's thinking comes from Jane Street's [Incremental] library and the way they use it in their systems. Incremental computes values that depend on other values, and when an input changes, it updates only what that change affects. We use it as a source of ideas, but we don't copy its design or its API.
+diff-table draws on several projects and writings about incremental computation:
+
+- [timely dataflow] and [differential dataflow], which diff-table is built on.
+- [DBSP], an incremental view engine in Rust from the Feldera project, built separately from timely and differential dataflow.
+- [Incremental], Jane Street's library for incremental computation in OCaml.
+- Jamie Brandon's [An opinionated map of incremental and streaming systems][map], along with other posts on the same topic.
+
+diff-table runs on timely and differential dataflow directly. The others are references and sources of ideas, and diff-table doesn't copy their designs or APIs.
 
 ## Status
 
-diff-table is still under development. This book describes the design that the crates implement, and a few parts of that design don't have code yet. If you want to know what the first version can't do, read [Known Limits](./limits.md). For the things diff-table deliberately doesn't try to do, see [Non-Goals](./non-goals.md).
+diff-table is still under development. This book describes the design that the crates implement, and a few parts of that design don't have code yet. For what the first version can't do yet, see [Limits](./reference/limits.md). For what diff-table doesn't try to do, see the [FAQ](./faq.md).
 
 ## How This Book Is Organized
 
-The chapters build on each other, so the book reads best from front to back. If you're only trying to decide whether diff-table fits your problem, though, the overview may be all you need. It covers the features, how diff-table models data, which kinds of data it handles well, and how big we expect tables to get.
+The book has five parts. You don't need to read them in order.
 
-Once you start building something, read the concepts chapters next. They introduce words like *node*, *view*, *tick*, and *viewport*, and the API uses the same words, so the rustdoc will make more sense after them. The design chapters show how things work underneath. You can skip them at first and come back when you need to know why something behaves the way it does. And if you'd rather see diff-table run before you read about it, jump ahead to [The Demo](./demo.md).
+- **Getting Started** has a [Quick Start](./start/quick-start.md) that builds a live view in one program, and [The Demo](./start/demo.md).
+- **Guide** covers the tasks of building an application: defining views, bringing data in, serving clients, running a cluster, and handling faults.
+- **How It Works** explains the design underneath: diffs and ticks, nodes, roles, and sessions.
+- **Reference** has the client protocol, the links between processes, types, scale targets, and limits.
+- The [FAQ](./faq.md) and the [Glossary](./glossary.md) are at the end.
 
-This book doesn't list every type and function. For those, run `cargo doc --open` in the repository.
+For every type and function, run `cargo doc --open` in the repository.
 
 [timely dataflow]: https://github.com/TimelyDataflow/timely-dataflow
 [differential dataflow]: https://github.com/TimelyDataflow/differential-dataflow
 [Polars]: https://pola.rs
 [Incremental]: https://github.com/janestreet/incremental
+[DBSP]: https://github.com/feldera/feldera/tree/main/crates/dbsp
+[map]: https://www.scattered-thoughts.net/writing/an-opinionated-map-of-incremental-and-streaming-systems/

@@ -1,12 +1,12 @@
 # The Demo
 
-It's one thing to read about roles and links, and another to watch them run. The `diff-table-demo` crate in `apps/demo` puts all the pieces together in a small but realistic application: a simulated options market, four views over it, and a dashboard that runs in your terminal.
+The `diff-table-demo` crate in `apps/demo` is a small but realistic application: a simulated options market, four views over it, and a dashboard that runs in your terminal. It runs in one process or as a cluster of many.
 
 ## The Market
 
 The market is made of two source kinds, `orders` and `greeks`. About 2,000 new orders arrive every second, spread across the contracts of ten well-known underlyings. An order moves from `open` to `partial` and `filled`, or else to `cancelled`, and the market deletes it two minutes after its last change. Alongside the orders, the `greeks` table holds the quote and the greeks for each contract in a fixed grid, and the market reprices the whole grid every second.
 
-Here's a design problem the demo has to solve. Each worker makes its own part of both tables, and the workers never send each other messages. So how do they agree on anything? The answer is that nothing depends on coordination. Every order's key names the worker that made it, and each contract belongs to whichever worker its name hashes to. Prices are a function of the clock, so every worker computes the same prices on its own. That's enough for the market to keep the source contract, whether it runs in one process or many, and a new generation can rebuild its rows from the clock alone.
+Each worker makes its own part of both tables, and the workers never send each other messages, so nothing can depend on them agreeing. Every order's key names the worker that made it, and each contract belongs to whichever worker its name hashes to. Prices are a function of the clock, so every worker computes the same prices on its own. So the market keeps the [source contract](../guide/sources.md#source-kinds) in one process or many, and a new generation can rebuild its rows from the clock alone.
 
 ## One Process
 
@@ -51,7 +51,7 @@ To spread the cluster across machines, bind each listener to an interface the ot
 
 ## The Views
 
-The dashboard defines four views, each showing off a different part of the plan language:
+The dashboard defines four views, each using a different part of the plan language:
 
 1. *Risk by symbol* joins each order to the greeks of its contract, and shows the net delta and vega of the fills for each symbol.
 2. *Exchanges* shows the orders, the fill rate, and the cancels for each exchange.

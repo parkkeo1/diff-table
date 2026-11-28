@@ -767,7 +767,11 @@ dependencies = [
 name = "diff-table-book"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "diff-table",
+ "diff-table-client",
+ "diff-table-server",
+ "tokio",
 ]
 
 [[package]]

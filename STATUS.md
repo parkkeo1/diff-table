@@ -22,7 +22,7 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **Failures.** A view that panics fails alone. A broken row link ends the compute session. A lost worker group ends the generation. Each worker measures the time and records of each view.
 - **Versions.** Every crate has `publish = false`. We pin `differential-dataflow = "=0.26.1"`. The MSRV is 1.88.
 - **CI** is one GitHub Actions job in the free tier: fmt, clippy, tests with `--locked`, and an MSRV check.
-- **The book** uses mdbook-mermaid (`cargo install mdbook-mermaid`). Build it with `mdbook build book`, or browse it with `mdbook serve book`. The `diff-table-book` crate includes every chapter as a doc comment, so `cargo test` compiles the Rust samples. The prose follows the style of the Rust Book.
+- **The book** uses mdbook-mermaid (`cargo install mdbook-mermaid`). Build it with `mdbook build book`, or browse it with `mdbook serve book`. The book follows Cargo's layout: Getting Started (a Quick Start that runs a live view), Guide, How It Works, Reference, FAQ, and Glossary. The `diff-table-book` crate includes every page as a doc comment, so `cargo test` compiles and runs the Rust samples. Its dev-dependencies include the server and client crates for the HTTP samples.
 
 ## Open questions
 
