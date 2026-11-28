@@ -247,9 +247,6 @@ pub struct Coordinator {
     names: FxHashMap<String, NodeId>,
     by_key: FxHashMap<PlanKey, NodeId>,
     nodes: FxHashMap<NodeId, Node>,
-    /// The plans whose nodes failed in this generation, with why. A define of one of them fails
-    /// until the next generation, because a new node would read the same rows and fail again.
-    failed: FxHashMap<PlanKey, String>,
     next_node: u64,
     exports: FxHashMap<ExportId, Export>,
     sessions: BTreeMap<SessionId, Session>,
@@ -300,7 +297,6 @@ impl Coordinator {
             names: FxHashMap::default(),
             by_key: FxHashMap::default(),
             nodes: FxHashMap::default(),
-            failed: FxHashMap::default(),
             next_node: 0,
             exports: FxHashMap::default(),
             sessions: BTreeMap::new(),
@@ -464,13 +460,12 @@ impl Coordinator {
         self.reset_graph();
     }
 
-    /// Forgets every node, export, and failed plan, and adds the source nodes again.
+    /// Forgets every node and export, and adds the source nodes again.
     fn reset_graph(&mut self) {
         self.catalog = self.sources.clone();
         self.names.clear();
         self.by_key.clear();
         self.nodes.clear();
-        self.failed.clear();
         self.exports.clear();
         for (i, (name, schema)) in self.config.sources.iter().enumerate() {
             let id = NodeId::new(u64::try_from(i).expect("the sources fit in u64"));
@@ -627,9 +622,6 @@ impl Coordinator {
             inputs.push((name, id));
         }
         let key = plan.key();
-        if let Some(reason) = self.failed.get(&key) {
-            return reject(self, reason.clone());
-        }
         let existing = self.by_key.get(&key).copied();
         // Check the name before the coordinator builds anything, so that a rejected request
         // leaves nothing behind.
@@ -1025,7 +1017,6 @@ impl Coordinator {
             }
             if let Some(key) = n.key.take() {
                 self.by_key.remove(&key);
-                self.failed.insert(key, reason);
             }
             if let Some(name) = n.name.take() {
                 self.names.remove(&name);

@@ -43,6 +43,6 @@ The coordinator removes a view node when no session holds it, no other node read
 
 ## Failed views
 
-A view that fails stops alone. If the code of a view panics on a worker, the view gives no more output, and that worker reports the failure. The coordinator then removes the view, and every node that reads it, on all workers. Each viewport of a removed node gets an error. The other views continue as before. A define of the same plan fails until the next generation, because a new view would read the same rows and fail in the same way.
+A view that fails stops alone. If the code of a view panics on a worker, the view gives no more output, and that worker reports the failure. The coordinator then removes the view, and every node that reads it, on all workers. Each viewport of a removed node gets an error. The other views continue as before. The coordinator does not remember the failure. If a client defines the same plan again, the workers build it again.
 
 Each worker also measures the cost of each view in each tick: its time, and the number of records in its arrangements. The coordinator adds the measures of all workers, so you can find the views that cost the most.

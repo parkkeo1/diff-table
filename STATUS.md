@@ -19,7 +19,6 @@ diff-table is the production form of the research prototype in `~/code/diff-data
 - **A session sees each tick at once.** A view server holds tick *t* until every node that a session shows has progress past *t*. Only ready viewports take part, a failed node leaves the group, and one session never waits for another.
 - **The coordinator is the dictionary authority**, and it keeps its dictionaries across generations. We use no key-value store, because the problem is agreement, not storage.
 - **Cluster IDs.** A view server picks its own binding IDs and export IDs below 2^32. The coordinator puts the session in the high 32 bits. Row messages carry the export ID, so a view server drops the rows of an old subscription.
-- **A failed plan fails again until the next generation**, because a new view would read the same rows. The coordinator has no clock.
 - **Failures.** A broken row link ends the compute session, and the view server opens a new one with new snapshots. A lost worker group ends the generation.
 - **Not yet:** quotas, admission control, auth, and isolation of slow views. The book lists them as known limits.
 - **Observability.** Libraries use `tracing` and `metrics`. Applications install the subscriber and the exporters.

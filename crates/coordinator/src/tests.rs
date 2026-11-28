@@ -446,7 +446,7 @@ fn closing_a_session_removes_its_bindings_exports_and_nodes() {
 }
 
 #[test]
-fn a_failed_node_drops_its_readers_and_its_plan_fails_again() {
+fn a_failed_node_drops_its_readers_and_a_define_builds_it_again() {
     let mut c = started();
     let session = open(&mut c);
     c.request(
@@ -508,20 +508,21 @@ fn a_failed_node_drops_its_readers_and_its_plan_fails_again() {
         },
     );
     assert!(c.take_outputs().is_empty());
-    // The plan fails again in this generation, and its name is free.
+    // The coordinator does not remember the failure, so a define of the same plan builds a
+    // new node. Its name is free again.
     c.request(
         session,
         ControlRequest::Define {
             request: RequestId::new(9),
             plan: view(),
-            name: None,
+            name: Some("big".into()),
         },
     );
     let out = c.take_outputs();
-    assert!(commands(&out).is_empty());
+    assert!(events(&out, session).is_empty());
     assert!(matches!(
-        events(&out, session).as_slice(),
-        [ControlEvent::Rejected { reason, .. }] if reason.contains("bad row")
+        commands(&out).as_slice(),
+        [Command::Build { node, .. }] if *node != base
     ));
 }
 
